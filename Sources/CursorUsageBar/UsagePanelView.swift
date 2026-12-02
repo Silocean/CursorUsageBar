@@ -790,13 +790,15 @@ private final class ProgressTrackView: NSView {
         var fill = bounds
         fill.size.width = max(bounds.height, bounds.width * CGFloat(clamped))
 
+        // Use blue for quota bars so they don't collide with Token
+        // Included (teal) / Extra (orange) composition colors.
         let color: NSColor
         if clamped >= 0.9 {
             color = .systemRed
         } else if clamped >= 0.7 {
             color = .systemOrange
         } else {
-            color = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+            color = NSColor(calibratedRed: 0.20, green: 0.48, blue: 0.86, alpha: 1)
         }
         color.setFill()
         NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
