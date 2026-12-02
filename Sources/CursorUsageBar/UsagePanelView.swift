@@ -16,6 +16,7 @@ final class UsagePanelView: NSView {
     private let creditCaption = NSTextField(labelWithString: "剩余额度")
     private let creditValue = NSTextField(labelWithString: "$0.00")
     private let creditHint = NSTextField(labelWithString: "Additional usage credits")
+    private let creditCard = RoundedPanel()
 
     private let tokenCaption = NSTextField(labelWithString: "Token 用量")
     private let tokenDayRow = MetricRowView(icon: "sun.max", title: "今日", showsProgress: false)
@@ -45,6 +46,9 @@ final class UsagePanelView: NSView {
     private let signedOutStack = NSStackView()
     private let metricsCard = RoundedPanel()
     private let tokenCard = RoundedPanel()
+    private let rootStack = NSStackView()
+    private let headerRow = NSStackView()
+    private let actionsRow = NSStackView()
     private var showingSignedIn = false
 
     override init(frame frameRect: NSRect) {
@@ -57,7 +61,28 @@ final class UsagePanelView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 336, height: 520)
+        NSSize(width: 336, height: NSView.noIntrinsicMetric)
+    }
+
+    /// Size popover to content; avoid a fixed tall frame that stretches the credit block.
+    func preferredPopoverSize() -> NSSize {
+        layoutSubtreeIfNeeded()
+
+        var height: CGFloat = 32 // top + bottom padding
+        var spaced = false
+        func append(_ view: NSView, hidden: Bool = false) {
+            guard !hidden else { return }
+            if spaced { height += 12 }
+            height += view.fittingSize.height
+            spaced = true
+        }
+
+        append(headerRow)
+        append(signedInStack, hidden: signedInStack.isHidden)
+        append(signedOutStack, hidden: signedOutStack.isHidden)
+        append(errorLabel, hidden: errorLabel.isHidden)
+        append(actionsRow)
+        return NSSize(width: 336, height: max(220, ceil(height)))
     }
 
     func apply(service: UsageService) {
@@ -73,6 +98,7 @@ final class UsagePanelView: NSView {
 
             creditValue.stringValue = UsageFormat.dollars(cents: snapshot.creditAvailableCents)
             creditHint.stringValue = "可用于第三方模型与超额用量"
+            creditCard.isHidden = false
 
             applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day)
             applyTokenRow(tokenWeekRow, summary: snapshot.tokenBoard?.week)
@@ -97,6 +123,7 @@ final class UsagePanelView: NSView {
             signedOutStack.isHidden = false
             metricsCard.isHidden = true
             tokenCard.isHidden = true
+            creditCard.isHidden = true
             planBadge.isHidden = true
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
             footerLabel.stringValue = ""
@@ -170,23 +197,41 @@ final class UsagePanelView: NSView {
         titleRow.spacing = 8
 
         let titleColumn = column([titleRow, subtitleLabel], spacing: 3)
-        let header = row(left: iconWell, right: titleColumn, spacing: 12)
-        header.alignment = .centerY
+        headerRow.setViews([iconWell, titleColumn], in: .leading)
+        headerRow.orientation = .horizontal
+        headerRow.alignment = .centerY
+        headerRow.spacing = 12
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        titleColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
-        configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold), color: .labelColor)
-        configureLabel(creditHint, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
+        let accent = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+        configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .semibold), color: accent)
+        configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .labelColor)
+        configureLabel(creditHint, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
         creditCaption.alignment = .left
         creditValue.alignment = .left
         creditHint.alignment = .left
+        creditHint.maximumNumberOfLines = 2
+        creditHint.lineBreakMode = .byWordWrapping
         creditValue.setContentHuggingPriority(.defaultLow, for: .horizontal)
         configureLabel(footerLabel, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
         configureLabel(errorLabel, font: .systemFont(ofSize: 11), color: .systemRed)
         errorLabel.maximumNumberOfLines = 3
         errorLabel.lineBreakMode = .byWordWrapping
 
-        let hero = column([creditCaption, creditValue, creditHint], spacing: 4)
-        hero.alignment = .leading
+        let creditBody = column([creditCaption, creditValue, creditHint], spacing: 3)
+        creditBody.alignment = .leading
+        creditBody.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        creditCard.contentView = creditBody
+        creditCard.contentInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        creditCard.fillColor = accent.withAlphaComponent(0.08)
+        creditCard.cornerRadius = 14
+
+        [creditCaption, creditValue, creditHint, creditBody, creditCard].forEach {
+            $0.setContentHuggingPriority(.required, for: .vertical)
+            $0.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
 
         configureLabel(tokenCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
         tokenCaption.alignment = .left
@@ -261,12 +306,16 @@ final class UsagePanelView: NSView {
 
         signedInStack.orientation = .vertical
         signedInStack.alignment = .leading
-        signedInStack.spacing = 14
+        signedInStack.spacing = 12
         signedInStack.translatesAutoresizingMaskIntoConstraints = false
-        [hero, tokenCard, metricsCard, footerLabel].forEach { signedInStack.addArrangedSubview($0) }
-        hero.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        [creditCard, tokenCard, metricsCard, footerLabel].forEach { signedInStack.addArrangedSubview($0) }
+        creditCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tokenCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metricsCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        [creditCard, tokenCard, metricsCard, footerLabel].forEach {
+            $0.setContentHuggingPriority(.required, for: .vertical)
+            $0.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
 
         let signedOutTitle = NSTextField(labelWithString: "尚未登录")
         configureLabel(signedOutTitle, font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
@@ -298,43 +347,56 @@ final class UsagePanelView: NSView {
         primaryActions.distribution = .fillEqually
         primaryActions.translatesAutoresizingMaskIntoConstraints = false
 
-        let actions = NSStackView(views: [primaryActions, moreButton])
-        actions.orientation = .horizontal
-        actions.alignment = .centerY
-        actions.spacing = 8
-        actions.distribution = .fill
-        actions.translatesAutoresizingMaskIntoConstraints = false
+        actionsRow.setViews([primaryActions, moreButton], in: .leading)
+        actionsRow.orientation = .horizontal
+        actionsRow.alignment = .centerY
+        actionsRow.spacing = 8
+        actionsRow.distribution = .fill
+        actionsRow.translatesAutoresizingMaskIntoConstraints = false
         primaryActions.setContentHuggingPriority(.defaultLow, for: .horizontal)
         moreButton.setContentHuggingPriority(.required, for: .horizontal)
 
-        let root = NSStackView(views: [header, signedInStack, signedOutStack, errorLabel, actions])
-        root.orientation = .vertical
-        root.alignment = .leading
-        root.spacing = 14
-        root.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(root)
+        // Absorbs any leftover vertical space so the credit block never stretches.
+        let flexibleSpace = NSView()
+        flexibleSpace.translatesAutoresizingMaskIntoConstraints = false
+        flexibleSpace.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .vertical)
+        flexibleSpace.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .vertical)
+
+        [headerRow, signedInStack, signedOutStack, errorLabel, flexibleSpace, actionsRow].forEach {
+            rootStack.addArrangedSubview($0)
+        }
+        rootStack.orientation = .vertical
+        rootStack.alignment = .leading
+        rootStack.spacing = 12
+        rootStack.distribution = .fill
+        rootStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rootStack)
 
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 336),
-            root.topAnchor.constraint(equalTo: topAnchor, constant: 16),
-            root.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            root.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            rootStack.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            rootStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
 
-            header.widthAnchor.constraint(equalTo: root.widthAnchor),
-            signedInStack.widthAnchor.constraint(equalTo: root.widthAnchor),
-            signedOutStack.widthAnchor.constraint(equalTo: root.widthAnchor),
-            errorLabel.widthAnchor.constraint(equalTo: root.widthAnchor),
-            actions.widthAnchor.constraint(equalTo: root.widthAnchor),
+            headerRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor),
+            signedInStack.widthAnchor.constraint(equalTo: rootStack.widthAnchor),
+            signedOutStack.widthAnchor.constraint(equalTo: rootStack.widthAnchor),
+            errorLabel.widthAnchor.constraint(equalTo: rootStack.widthAnchor),
+            actionsRow.widthAnchor.constraint(equalTo: rootStack.widthAnchor),
             moreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
             moreButton.heightAnchor.constraint(equalToConstant: 28),
             metricsCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             tokenCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
+            creditCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             signedOutCard.widthAnchor.constraint(equalTo: signedOutStack.widthAnchor),
-            creditValue.widthAnchor.constraint(equalTo: hero.widthAnchor),
-            creditCaption.widthAnchor.constraint(equalTo: hero.widthAnchor),
-            creditHint.widthAnchor.constraint(equalTo: hero.widthAnchor)
+            creditBody.widthAnchor.constraint(equalTo: creditCard.widthAnchor, constant: -28)
         ])
+
+        [headerRow, signedInStack, signedOutStack, errorLabel, actionsRow].forEach {
+            $0.setContentHuggingPriority(.required, for: .vertical)
+            $0.setContentCompressionResistancePriority(.required, for: .vertical)
+        }
     }
 
     private func configureMoreButton() {

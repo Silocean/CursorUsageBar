@@ -38,11 +38,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func configurePopover() {
         // Root view of a popover must use frame-based layout for sizing.
         panelView.translatesAutoresizingMaskIntoConstraints = true
-        panelView.frame = NSRect(x: 0, y: 0, width: 336, height: 520)
+        let size = panelView.preferredPopoverSize()
+        panelView.frame = NSRect(origin: .zero, size: size)
         let controller = NSViewController()
         controller.view = panelView
         popover.contentViewController = controller
-        popover.contentSize = NSSize(width: 336, height: 520)
+        popover.contentSize = size
         // semitransient keeps the panel interactive while switching token periods.
         popover.behavior = .semitransient
         popover.animates = true
@@ -80,7 +81,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             statusItem.button?.toolTip = "Cursor Usage — 点击查看"
         }
         panelView.apply(service: service)
+        resizePopoverToFitContent()
         updateMenuBarTitle(animated: true)
+    }
+
+    private func resizePopoverToFitContent() {
+        let size = panelView.preferredPopoverSize()
+        if abs(panelView.frame.height - size.height) > 0.5
+            || abs(popover.contentSize.height - size.height) > 0.5 {
+            panelView.frame = NSRect(origin: .zero, size: size)
+            popover.contentSize = size
+        }
     }
 
     private func updateMenuBarTitle(animated: Bool) {
