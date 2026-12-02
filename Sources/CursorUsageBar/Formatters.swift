@@ -32,6 +32,13 @@ enum UsageFormat {
         return f
     }()
 
+    private static let timeOnly: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+
     static func dollars(cents: Int) -> String {
         money.string(from: NSNumber(value: Double(cents) / 100.0)) ?? "$0.00"
     }
@@ -47,21 +54,41 @@ enum UsageFormat {
 
     static func resetCountdown(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "重置时间未知" }
-        let calendar = Calendar.current
-        let startOfNow = calendar.startOfDay(for: now)
-        let startOfReset = calendar.startOfDay(for: date)
-        let days = calendar.dateComponents([.day], from: startOfNow, to: startOfReset).day ?? 0
+        let interval = date.timeIntervalSince(now)
+        if interval <= 0 {
+            return "即将重置"
+        }
 
-        if days <= 0 {
-            return "今天重置"
+        let totalMinutes = max(1, Int((interval / 60.0).rounded(.down)))
+        let days = totalMinutes / (24 * 60)
+        let hours = (totalMinutes % (24 * 60)) / 60
+        let minutes = totalMinutes % 60
+        let clock = timeOnly.string(from: date)
+
+        if days == 0 {
+            if hours == 0 {
+                return "还有 \(minutes) 分钟重置"
+            }
+            if minutes == 0 {
+                return "还有 \(hours) 小时重置（\(clock)）"
+            }
+            return "还有 \(hours) 小时 \(minutes) 分钟重置（\(clock)）"
         }
-        if days == 1 {
-            return "明天重置"
+
+        let calendar = Calendar.current
+        let dayDelta = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: now),
+            to: calendar.startOfDay(for: date)
+        ).day ?? days
+
+        if dayDelta == 1 {
+            return "明天 \(clock) 重置"
         }
-        if days < 14 {
-            return "还有 \(days) 天重置"
+        if dayDelta < 14 {
+            return "还有 \(dayDelta) 天 · \(dateTime.string(from: date)) 重置"
         }
-        return "\(shortDate.string(from: date)) 重置"
+        return "\(dateTime.string(from: date)) 重置"
     }
 
     static func fetchedAt(_ date: Date) -> String {
