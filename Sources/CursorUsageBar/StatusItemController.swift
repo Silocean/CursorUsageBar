@@ -85,9 +85,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             closePopover()
         } else {
             render()
+            NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            focusPopover()
             startEventMonitor()
         }
+    }
+
+    private func focusPopover() {
+        guard let window = popover.contentViewController?.view.window else { return }
+        window.makeKey()
+        window.makeFirstResponder(panelView)
     }
 
     private func closePopover() {
@@ -133,6 +141,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         if let url = URL(string: "https://grok.com/dashboard/usage") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        focusPopover()
     }
 
     func popoverDidClose(_ notification: Notification) {
