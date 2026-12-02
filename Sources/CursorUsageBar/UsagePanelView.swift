@@ -207,19 +207,20 @@ final class UsagePanelView: NSView {
         configureLabel(subtitleLabel, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
         subtitleLabel.lineBreakMode = .byTruncatingMiddle
         planBadge.isHidden = true
+        planBadge.setContentHuggingPriority(.required, for: .horizontal)
+        planBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let titleRow = NSStackView(views: [titleLabel, planBadge])
-        titleRow.orientation = .horizontal
-        titleRow.alignment = .centerY
-        titleRow.spacing = 8
+        let titleColumn = column([titleLabel, subtitleLabel], spacing: 3)
+        titleColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let titleColumn = column([titleRow, subtitleLabel], spacing: 3)
-        headerRow.setViews([iconWell, titleColumn], in: .leading)
+        [iconWell, titleColumn, planBadge].forEach { headerRow.addArrangedSubview($0) }
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
         headerRow.spacing = 12
+        headerRow.distribution = .fill
         headerRow.translatesAutoresizingMaskIntoConstraints = false
-        titleColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        iconWell.setContentHuggingPriority(.required, for: .horizontal)
 
         let accent = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
         configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .semibold), color: accent)
