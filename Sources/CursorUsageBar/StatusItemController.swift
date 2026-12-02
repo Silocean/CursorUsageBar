@@ -71,12 +71,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func render() {
         if let snapshot = service.snapshot, service.isSignedIn {
             let dayTokens = snapshot.tokenBoard.map { UsageFormat.tokens($0.day.totalTokens) } ?? "—"
-            statusItem.button?.toolTip = """
+            var tip = """
             \(snapshot.account.email)
-            周用量 \(UsageFormat.percentValue(snapshot.weeklyPercent))
+            周用量 \(UsageFormat.percentValue(snapshot.weeklyPercent)) · 剩余 \(UsageFormat.dollars(cents: snapshot.weeklyRemainingCents))
+            \(UsageFormat.resetCountdown(snapshot.weeklyResetsAt))
             剩余额度 \(UsageFormat.dollars(cents: snapshot.creditAvailableCents))
             今日 Token \(dayTokens)
             """
+            if let banner = UsageFormat.alertBanner(snapshot: snapshot) {
+                tip += "\n\(banner)"
+            }
+            statusItem.button?.toolTip = tip
         } else {
             statusItem.button?.toolTip = "Cursor Usage — 点击查看"
         }

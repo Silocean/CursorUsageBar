@@ -31,9 +31,10 @@ final class UsagePanelView: NSView {
     private let monthlyRow = MetricRowView(
         icon: "chart.line.uptrend.xyaxis",
         title: "本月额外",
-        showsProgress: false
+        showsProgress: true
     )
 
+    private let alertBanner = NSTextField(labelWithString: "")
     private let footerLabel = NSTextField(labelWithString: "")
     private let errorLabel = NSTextField(labelWithString: "")
 
@@ -97,7 +98,8 @@ final class UsagePanelView: NSView {
             planBadge.isHidden = false
 
             creditValue.stringValue = UsageFormat.dollars(cents: snapshot.creditAvailableCents)
-            creditHint.stringValue = "可用于第三方模型与超额用量"
+            creditValue.textColor = color(for: snapshot.creditAlert)
+            creditHint.stringValue = UsageFormat.creditBillingSummary(snapshot: snapshot)
             creditCard.isHidden = false
 
             applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day)
@@ -106,14 +108,26 @@ final class UsagePanelView: NSView {
 
             weeklyRow.apply(
                 value: UsageFormat.percentValue(snapshot.weeklyPercent),
-                detail: "\(UsageFormat.dollars(cents: snapshot.weeklyUsedCents)) / \(UsageFormat.dollars(cents: snapshot.weeklyBudgetCents)) · \(UsageFormat.resetDate(snapshot.weeklyResetsAt)) 重置",
-                progress: snapshot.weeklyPercent
+                detail: UsageFormat.weeklyDetail(snapshot: snapshot),
+                progress: snapshot.weeklyPercent,
+                alert: snapshot.weeklyAlert
             )
+
             monthlyRow.apply(
                 value: UsageFormat.dollars(cents: snapshot.monthlyUsedCents),
-                detail: "\(UsageFormat.resetDate(snapshot.monthlyResetsAt)) 重置",
-                progress: nil
+                detail: UsageFormat.monthlyDetail(snapshot: snapshot),
+                progress: snapshot.monthlyLimitPercent,
+                alert: snapshot.monthlyAlert
             )
+
+            if let banner = UsageFormat.alertBanner(snapshot: snapshot) {
+                alertBanner.isHidden = false
+                alertBanner.stringValue = banner
+                alertBanner.textColor = color(for: snapshot.primaryAlert)
+            } else {
+                alertBanner.isHidden = true
+                alertBanner.stringValue = ""
+            }
 
             footerLabel.stringValue = "更新于 \(UsageFormat.fetchedAt(snapshot.fetchedAt))"
             authButton.isHidden = true
@@ -124,7 +138,10 @@ final class UsagePanelView: NSView {
             metricsCard.isHidden = true
             tokenCard.isHidden = true
             creditCard.isHidden = true
+            alertBanner.isHidden = true
+            alertBanner.stringValue = ""
             planBadge.isHidden = true
+            creditValue.textColor = .labelColor
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
             footerLabel.stringValue = ""
             configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
@@ -211,9 +228,13 @@ final class UsagePanelView: NSView {
         creditCaption.alignment = .left
         creditValue.alignment = .left
         creditHint.alignment = .left
-        creditHint.maximumNumberOfLines = 2
+        creditHint.maximumNumberOfLines = 3
         creditHint.lineBreakMode = .byWordWrapping
         creditValue.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        configureLabel(alertBanner, font: .systemFont(ofSize: 11, weight: .medium), color: .systemOrange)
+        alertBanner.maximumNumberOfLines = 3
+        alertBanner.lineBreakMode = .byWordWrapping
+        alertBanner.isHidden = true
         configureLabel(footerLabel, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
         configureLabel(errorLabel, font: .systemFont(ofSize: 11), color: .systemRed)
         errorLabel.maximumNumberOfLines = 3
@@ -228,7 +249,7 @@ final class UsagePanelView: NSView {
         creditCard.fillColor = accent.withAlphaComponent(0.08)
         creditCard.cornerRadius = 14
 
-        [creditCaption, creditValue, creditHint, creditBody, creditCard].forEach {
+        [creditCaption, creditValue, creditHint, creditBody, creditCard, alertBanner].forEach {
             $0.setContentHuggingPriority(.required, for: .vertical)
             $0.setContentCompressionResistancePriority(.required, for: .vertical)
         }
@@ -308,11 +329,14 @@ final class UsagePanelView: NSView {
         signedInStack.alignment = .leading
         signedInStack.spacing = 12
         signedInStack.translatesAutoresizingMaskIntoConstraints = false
-        [creditCard, tokenCard, metricsCard, footerLabel].forEach { signedInStack.addArrangedSubview($0) }
+        [creditCard, alertBanner, tokenCard, metricsCard, footerLabel].forEach {
+            signedInStack.addArrangedSubview($0)
+        }
         creditCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tokenCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metricsCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        [creditCard, tokenCard, metricsCard, footerLabel].forEach {
+        alertBanner.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        [creditCard, alertBanner, tokenCard, metricsCard, footerLabel].forEach {
             $0.setContentHuggingPriority(.required, for: .vertical)
             $0.setContentCompressionResistancePriority(.required, for: .vertical)
         }
@@ -478,6 +502,14 @@ final class UsagePanelView: NSView {
         label.setContentHuggingPriority(.defaultHigh, for: .vertical)
     }
 
+    private func color(for alert: UsageAlertLevel) -> NSColor {
+        switch alert {
+        case .normal: return .labelColor
+        case .warning: return .systemOrange
+        case .critical: return .systemRed
+        }
+    }
+
     private func styleSecondaryButton(_ button: NSButton, title: String, symbol: String, action: Selector) {
         button.title = title
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -622,9 +654,22 @@ private final class MetricRowView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func apply(value: String, detail: String, progress fraction: Double?) {
+    func apply(
+        value: String,
+        detail: String,
+        progress fraction: Double?,
+        alert: UsageAlertLevel = .normal
+    ) {
         valueLabel.stringValue = value
         detailLabel.stringValue = detail
+        switch alert {
+        case .normal:
+            valueLabel.textColor = .labelColor
+        case .warning:
+            valueLabel.textColor = .systemOrange
+        case .critical:
+            valueLabel.textColor = .systemRed
+        }
         if showsProgress, let fraction {
             self.progress.progress = fraction
             self.progress.isHidden = false

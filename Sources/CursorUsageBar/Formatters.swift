@@ -45,6 +45,25 @@ enum UsageFormat {
         return shortDate.string(from: date)
     }
 
+    static func resetCountdown(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "重置时间未知" }
+        let calendar = Calendar.current
+        let startOfNow = calendar.startOfDay(for: now)
+        let startOfReset = calendar.startOfDay(for: date)
+        let days = calendar.dateComponents([.day], from: startOfNow, to: startOfReset).day ?? 0
+
+        if days <= 0 {
+            return "今天重置"
+        }
+        if days == 1 {
+            return "明天重置"
+        }
+        if days < 14 {
+            return "还有 \(days) 天重置"
+        }
+        return "\(shortDate.string(from: date)) 重置"
+    }
+
     static func fetchedAt(_ date: Date) -> String {
         guard date != .distantPast else { return "尚未刷新" }
         return dateTime.string(from: date)
@@ -65,5 +84,69 @@ enum UsageFormat {
     static func tokens(_ value: Int64) -> String {
         // Always express in millions (never B/K).
         String(format: "%.1fM", Double(value) / 1_000_000)
+    }
+
+    static func creditBillingSummary(snapshot: UsageSnapshot) -> String {
+        var parts: [String] = ["可用于第三方模型与超额用量"]
+        parts.append(snapshot.autoTopUpEnabled ? "自动补款开" : "自动补款关")
+        if let limit = snapshot.monthlyLimitCents, limit > 0 {
+            parts.append("月度上限 \(dollars(cents: limit))")
+        } else {
+            parts.append("月度上限未设")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func weeklyDetail(snapshot: UsageSnapshot) -> String {
+        let used = dollars(cents: snapshot.weeklyUsedCents)
+        let budget = dollars(cents: snapshot.weeklyBudgetCents)
+        let remaining = dollars(cents: snapshot.weeklyRemainingCents)
+        return "\(used) / \(budget) · 剩余 \(remaining) · \(resetCountdown(snapshot.weeklyResetsAt))"
+    }
+
+    static func monthlyDetail(snapshot: UsageSnapshot) -> String {
+        if let limit = snapshot.monthlyLimitCents, limit > 0 {
+            return "\(dollars(cents: snapshot.monthlyUsedCents)) / \(dollars(cents: limit)) · \(resetCountdown(snapshot.monthlyResetsAt))"
+        }
+        return "\(resetCountdown(snapshot.monthlyResetsAt))"
+    }
+
+    static func alertBanner(snapshot: UsageSnapshot) -> String? {
+        if snapshot.additionalUsageOff {
+            return "额外用量已暂停，本月超额请求暂不可用"
+        }
+
+        var messages: [String] = []
+        switch snapshot.weeklyAlert {
+        case .critical:
+            messages.append("周用量已用 \(percentValue(snapshot.weeklyPercent))，\(resetCountdown(snapshot.weeklyResetsAt))")
+        case .warning:
+            messages.append("周用量 \(percentValue(snapshot.weeklyPercent))，接近耗尽")
+        case .normal:
+            break
+        }
+
+        switch snapshot.creditAlert {
+        case .critical:
+            messages.append("Credit 仅剩 \(dollars(cents: snapshot.creditAvailableCents))")
+        case .warning:
+            messages.append("Credit 余额偏低")
+        case .normal:
+            break
+        }
+
+        if let ratio = snapshot.monthlyLimitPercent {
+            switch snapshot.monthlyAlert {
+            case .critical:
+                messages.append("月度上限已用 \(percentValue(ratio))")
+            case .warning:
+                messages.append("月度上限接近用完")
+            case .normal:
+                break
+            }
+        }
+
+        guard !messages.isEmpty else { return nil }
+        return messages.joined(separator: " · ")
     }
 }

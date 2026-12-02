@@ -84,7 +84,10 @@ actor GrokUsageClient {
             weeklyBudgetCents: usage.weeklyIncludedUsage?.budgetCents ?? 0,
             weeklyResetsAt: ISO8601DateParser.date(from: usage.weeklyIncludedUsage?.resetsAt),
             monthlyUsedCents: usage.monthlyUsage?.usedCents ?? 0,
+            monthlyLimitCents: usage.monthlyUsage?.limitCents,
             monthlyResetsAt: ISO8601DateParser.date(from: usage.monthlyUsage?.resetsAt),
+            additionalUsageOff: usage.monthlyUsage?.additionalUsageOff ?? false,
+            autoTopUpEnabled: stripe.isOnBillableAuto ?? false,
             creditAvailableCents: Int(prepaid.availableCents ?? "0") ?? 0,
             creditSpentThisMonthCents: Int(prepaid.spentThisMonthCents ?? "0")
                 ?? usage.monthlyUsage?.usedCents
@@ -320,6 +323,7 @@ private struct AuthMeResponse: Decodable {
 private struct StripeResponse: Decodable {
     var membershipType: String?
     var subscriptionStatus: String?
+    var isOnBillableAuto: Bool?
     var planAccess: PlanAccess?
 
     struct PlanAccess: Decodable {
@@ -335,6 +339,9 @@ private struct UsageStatusResponse: Decodable {
 
     struct MonthlyUsage: Decodable {
         var usedCents: Int?
+        var limitCents: Int?
+        var additionalUsageOff: Bool?
+        var creditsUsedCents: Int?
         var resetsAt: String?
     }
 

@@ -56,13 +56,34 @@ struct TokenUsageBoard: Equatable, Sendable {
     }
 }
 
+enum UsageAlertLevel: Equatable, Sendable {
+    case normal
+    case warning
+    case critical
+
+    static func forRatio(_ ratio: Double) -> UsageAlertLevel {
+        if ratio >= 0.9 { return .critical }
+        if ratio >= 0.7 { return .warning }
+        return .normal
+    }
+
+    static func forCreditCents(_ cents: Int) -> UsageAlertLevel {
+        if cents <= 300 { return .critical } // ≤ $3
+        if cents <= 1000 { return .warning } // ≤ $10
+        return .normal
+    }
+}
+
 struct UsageSnapshot: Equatable, Sendable {
     var account: AccountProfile
     var weeklyUsedCents: Int
     var weeklyBudgetCents: Int
     var weeklyResetsAt: Date?
     var monthlyUsedCents: Int
+    var monthlyLimitCents: Int?
     var monthlyResetsAt: Date?
+    var additionalUsageOff: Bool
+    var autoTopUpEnabled: Bool
     var creditAvailableCents: Int
     var creditSpentThisMonthCents: Int
     var tokenBoard: TokenUsageBoard?
@@ -73,13 +94,46 @@ struct UsageSnapshot: Equatable, Sendable {
         return min(1, Double(weeklyUsedCents) / Double(weeklyBudgetCents))
     }
 
+    var weeklyRemainingCents: Int {
+        max(0, weeklyBudgetCents - weeklyUsedCents)
+    }
+
+    var monthlyLimitPercent: Double? {
+        guard let limit = monthlyLimitCents, limit > 0 else { return nil }
+        return min(1, Double(monthlyUsedCents) / Double(limit))
+    }
+
+    var weeklyAlert: UsageAlertLevel {
+        UsageAlertLevel.forRatio(weeklyPercent)
+    }
+
+    var creditAlert: UsageAlertLevel {
+        UsageAlertLevel.forCreditCents(creditAvailableCents)
+    }
+
+    var monthlyAlert: UsageAlertLevel {
+        guard let ratio = monthlyLimitPercent else { return .normal }
+        return UsageAlertLevel.forRatio(ratio)
+    }
+
+    var primaryAlert: UsageAlertLevel {
+        if additionalUsageOff { return .critical }
+        let levels = [weeklyAlert, creditAlert, monthlyAlert]
+        if levels.contains(.critical) { return .critical }
+        if levels.contains(.warning) { return .warning }
+        return .normal
+    }
+
     static let empty = UsageSnapshot(
         account: AccountProfile(email: "", planName: "", subscriptionStatus: ""),
         weeklyUsedCents: 0,
         weeklyBudgetCents: 0,
         weeklyResetsAt: nil,
         monthlyUsedCents: 0,
+        monthlyLimitCents: nil,
         monthlyResetsAt: nil,
+        additionalUsageOff: false,
+        autoTopUpEnabled: false,
         creditAvailableCents: 0,
         creditSpentThisMonthCents: 0,
         tokenBoard: nil,
