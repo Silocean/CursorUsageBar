@@ -52,9 +52,14 @@ enum UsageFormat {
 
     static func menuBarTitle(snapshot: UsageSnapshot?, signedIn: Bool) -> String {
         guard signedIn, let snapshot else { return "Usage" }
-        let weekly = percentValue(snapshot.weeklyPercent)
-        let credit = dollars(cents: snapshot.creditAvailableCents)
-        return "\(weekly) · \(credit)"
+        return menuBarTitle(
+            weeklyPercent: snapshot.weeklyPercent,
+            creditCents: snapshot.creditAvailableCents
+        )
+    }
+
+    static func menuBarTitle(weeklyPercent: Double, creditCents: Int) -> String {
+        "\(percentValue(weeklyPercent)) · \(dollars(cents: creditCents))"
     }
 
     static func tokens(_ value: Int64) -> String {

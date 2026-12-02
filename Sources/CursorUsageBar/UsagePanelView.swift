@@ -39,12 +39,13 @@ final class UsagePanelView: NSView {
     private let refreshButton = NSButton()
     private let dashboardButton = NSButton()
     private let authButton = NSButton()
-    private let quitButton = NSButton()
+    private let moreButton = NSPopUpButton(frame: .zero, pullsDown: true)
 
     private let signedInStack = NSStackView()
     private let signedOutStack = NSStackView()
     private let metricsCard = RoundedPanel()
     private let tokenCard = RoundedPanel()
+    private var showingSignedIn = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -89,7 +90,8 @@ final class UsagePanelView: NSView {
             )
 
             footerLabel.stringValue = "更新于 \(UsageFormat.fetchedAt(snapshot.fetchedAt))"
-            configureAuthButton(title: "退出登录", symbol: "rectangle.portrait.and.arrow.right", action: #selector(signOutClicked))
+            authButton.isHidden = true
+            showingSignedIn = true
         } else {
             signedInStack.isHidden = true
             signedOutStack.isHidden = false
@@ -99,8 +101,11 @@ final class UsagePanelView: NSView {
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
             footerLabel.stringValue = ""
             configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
+            authButton.isHidden = false
+            showingSignedIn = false
         }
 
+        rebuildMoreMenu()
         refreshButton.isEnabled = !service.isRefreshing && service.isSignedIn
         if service.isRefreshing {
             refreshButton.title = "刷新中"
@@ -284,14 +289,23 @@ final class UsagePanelView: NSView {
 
         styleSecondaryButton(refreshButton, title: "刷新", symbol: "arrow.clockwise", action: #selector(refreshClicked))
         styleSecondaryButton(dashboardButton, title: "网页", symbol: "safari", action: #selector(dashboardClicked))
-        styleSecondaryButton(quitButton, title: "退出", symbol: "xmark", action: #selector(quitClicked))
         configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
+        configureMoreButton()
 
-        let actions = NSStackView(views: [refreshButton, dashboardButton, authButton, quitButton])
+        let primaryActions = NSStackView(views: [refreshButton, dashboardButton, authButton])
+        primaryActions.orientation = .horizontal
+        primaryActions.spacing = 6
+        primaryActions.distribution = .fillEqually
+        primaryActions.translatesAutoresizingMaskIntoConstraints = false
+
+        let actions = NSStackView(views: [primaryActions, moreButton])
         actions.orientation = .horizontal
-        actions.spacing = 6
-        actions.distribution = .fillEqually
+        actions.alignment = .centerY
+        actions.spacing = 8
+        actions.distribution = .fill
         actions.translatesAutoresizingMaskIntoConstraints = false
+        primaryActions.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        moreButton.setContentHuggingPriority(.required, for: .horizontal)
 
         let root = NSStackView(views: [header, signedInStack, signedOutStack, errorLabel, actions])
         root.orientation = .vertical
@@ -312,6 +326,8 @@ final class UsagePanelView: NSView {
             signedOutStack.widthAnchor.constraint(equalTo: root.widthAnchor),
             errorLabel.widthAnchor.constraint(equalTo: root.widthAnchor),
             actions.widthAnchor.constraint(equalTo: root.widthAnchor),
+            moreButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
+            moreButton.heightAnchor.constraint(equalToConstant: 28),
             metricsCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             tokenCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             signedOutCard.widthAnchor.constraint(equalTo: signedOutStack.widthAnchor),
@@ -319,6 +335,59 @@ final class UsagePanelView: NSView {
             creditCaption.widthAnchor.constraint(equalTo: hero.widthAnchor),
             creditHint.widthAnchor.constraint(equalTo: hero.widthAnchor)
         ])
+    }
+
+    private func configureMoreButton() {
+        moreButton.bezelStyle = .rounded
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.autoenablesItems = false
+        if #available(macOS 14.0, *) {
+            moreButton.controlSize = .regular
+        }
+        rebuildMoreMenu()
+    }
+
+    private func rebuildMoreMenu() {
+        let menu = NSMenu()
+        let titleItem = NSMenuItem(title: "更多", action: nil, keyEquivalent: "")
+        titleItem.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: "更多")
+        menu.addItem(titleItem)
+
+        if showingSignedIn {
+            let signOutItem = NSMenuItem(
+                title: "退出登录…",
+                action: #selector(signOutClicked),
+                keyEquivalent: ""
+            )
+            signOutItem.target = self
+            signOutItem.image = NSImage(
+                systemSymbolName: "rectangle.portrait.and.arrow.right",
+                accessibilityDescription: nil
+            )
+            menu.addItem(signOutItem)
+        }
+
+        let quitItem = NSMenuItem(
+            title: "退出应用…",
+            action: #selector(quitClicked),
+            keyEquivalent: ""
+        )
+        quitItem.target = self
+        quitItem.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
+        menu.addItem(quitItem)
+
+        moreButton.menu = menu
+        moreButton.selectItem(at: 0)
+    }
+
+    private func confirmDestructive(title: String, message: String, confirmTitle: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: confirmTitle)
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func configureAuthButton(title: String, symbol: String, action: Selector) {
@@ -380,9 +449,25 @@ final class UsagePanelView: NSView {
 
     @objc private func refreshClicked() { onRefresh?() }
     @objc private func signInClicked() { onSignIn?() }
-    @objc private func signOutClicked() { onSignOut?() }
     @objc private func dashboardClicked() { onOpenDashboard?() }
-    @objc private func quitClicked() { onQuit?() }
+
+    @objc private func signOutClicked() {
+        guard confirmDestructive(
+            title: "退出登录？",
+            message: "将清除本机保存的会话，之后需要重新登录才能查看用量。",
+            confirmTitle: "退出登录"
+        ) else { return }
+        onSignOut?()
+    }
+
+    @objc private func quitClicked() {
+        guard confirmDestructive(
+            title: "退出应用？",
+            message: "退出后菜单栏将不再显示用量信息。",
+            confirmTitle: "退出"
+        ) else { return }
+        onQuit?()
+    }
 }
 
 // MARK: - Supporting views

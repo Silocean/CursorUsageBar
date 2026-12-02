@@ -9,6 +9,9 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let loginController = LoginWindowController()
     private var isLoggingIn = false
     private var eventMonitor: Any?
+    private var displayedWeeklyPercent: Double?
+    private var displayedCreditCents: Int?
+    private var titleAnimationTask: Task<Void, Never>?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -65,23 +68,88 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func render() {
-        guard let button = statusItem.button else { return }
-        button.title = UsageFormat.menuBarTitle(
-            snapshot: service.snapshot,
-            signedIn: service.isSignedIn
-        )
         if let snapshot = service.snapshot, service.isSignedIn {
             let dayTokens = snapshot.tokenBoard.map { UsageFormat.tokens($0.day.totalTokens) } ?? "—"
-            button.toolTip = """
+            statusItem.button?.toolTip = """
             \(snapshot.account.email)
             周用量 \(UsageFormat.percentValue(snapshot.weeklyPercent))
             剩余额度 \(UsageFormat.dollars(cents: snapshot.creditAvailableCents))
             今日 Token \(dayTokens)
             """
         } else {
-            button.toolTip = "Cursor Usage — 点击查看"
+            statusItem.button?.toolTip = "Cursor Usage — 点击查看"
         }
         panelView.apply(service: service)
+        updateMenuBarTitle(animated: true)
+    }
+
+    private func updateMenuBarTitle(animated: Bool) {
+        guard let button = statusItem.button else { return }
+
+        guard service.isSignedIn, let snapshot = service.snapshot else {
+            titleAnimationTask?.cancel()
+            titleAnimationTask = nil
+            displayedWeeklyPercent = nil
+            displayedCreditCents = nil
+            button.title = "Usage"
+            return
+        }
+
+        let targetPercent = snapshot.weeklyPercent
+        let targetCents = snapshot.creditAvailableCents
+        let fromPercent = displayedWeeklyPercent ?? targetPercent
+        let fromCents = displayedCreditCents ?? targetCents
+        let percentDelta = abs(targetPercent - fromPercent)
+        let centsDelta = abs(targetCents - fromCents)
+
+        // First paint or no meaningful change — set immediately.
+        let shouldAnimate = animated
+            && displayedWeeklyPercent != nil
+            && (percentDelta >= 0.0005 || centsDelta >= 1)
+
+        guard shouldAnimate else {
+            titleAnimationTask?.cancel()
+            titleAnimationTask = nil
+            displayedWeeklyPercent = targetPercent
+            displayedCreditCents = targetCents
+            button.title = UsageFormat.menuBarTitle(
+                weeklyPercent: targetPercent,
+                creditCents: targetCents
+            )
+            return
+        }
+
+        titleAnimationTask?.cancel()
+        titleAnimationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let duration: CFTimeInterval = 0.55
+            let start = CACurrentMediaTime()
+
+            while !Task.isCancelled {
+                let progress = min(1, (CACurrentMediaTime() - start) / duration)
+                let eased = 1 - pow(1 - progress, 3) // easeOutCubic
+                let percent = fromPercent + (targetPercent - fromPercent) * eased
+                let cents = Int((Double(fromCents) + Double(targetCents - fromCents) * eased).rounded())
+
+                button.title = UsageFormat.menuBarTitle(
+                    weeklyPercent: percent,
+                    creditCents: cents
+                )
+                self.displayedWeeklyPercent = percent
+                self.displayedCreditCents = cents
+
+                if progress >= 1 { break }
+                try? await Task.sleep(nanoseconds: 16_666_667)
+            }
+
+            guard !Task.isCancelled else { return }
+            self.displayedWeeklyPercent = targetPercent
+            self.displayedCreditCents = targetCents
+            button.title = UsageFormat.menuBarTitle(
+                weeklyPercent: targetPercent,
+                creditCents: targetCents
+            )
+        }
     }
 
     @objc private func togglePopover(_ sender: Any?) {
