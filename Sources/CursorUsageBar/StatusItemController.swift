@@ -110,6 +110,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             self?.service.signOut()
         }
         panelView.onOpenDashboard = { [weak self] in
+            self?.closePopover()
             self?.openDashboardInBrowser()
         }
         panelView.onQuit = {
