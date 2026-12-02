@@ -22,8 +22,9 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
-	<key>LSUIElement</key>
-	<true/>
+	<!-- Do not set LSUIElement here: combining it with a runtime
+	     setActivationPolicy(.accessory) can make Control Center hide
+	     the NSStatusItem permanently on newer macOS. -->
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>

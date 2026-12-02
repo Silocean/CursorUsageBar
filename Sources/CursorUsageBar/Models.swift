@@ -20,15 +20,37 @@ enum TokenPeriod: String, CaseIterable, Sendable {
     }
 }
 
+struct TokenDayPoint: Equatable, Sendable {
+    var dayStart: Date
+    var tokens: Int64
+    var includedTokens: Int64
+    var contractedCost: Double
+
+    var additionalTokens: Int64 {
+        max(0, tokens - includedTokens)
+    }
+}
+
 struct TokenUsageSummary: Equatable, Sendable {
     var period: TokenPeriod
     var totalTokens: Int64
     var includedTokens: Int64
+    var contractedCost: Double
     var rangeStart: Date
     var rangeEnd: Date
+    var dailyPoints: [TokenDayPoint]
 
     var additionalTokens: Int64 {
         max(0, totalTokens - includedTokens)
+    }
+
+    var includedRatio: Double {
+        guard totalTokens > 0 else { return 0 }
+        return min(1, Double(includedTokens) / Double(totalTokens))
+    }
+
+    var peakDay: TokenDayPoint? {
+        dailyPoints.max(by: { $0.tokens < $1.tokens })
     }
 
     static func empty(period: TokenPeriod, rangeStart: Date, rangeEnd: Date) -> TokenUsageSummary {
@@ -36,8 +58,10 @@ struct TokenUsageSummary: Equatable, Sendable {
             period: period,
             totalTokens: 0,
             includedTokens: 0,
+            contractedCost: 0,
             rangeStart: rangeStart,
-            rangeEnd: rangeEnd
+            rangeEnd: rangeEnd,
+            dailyPoints: []
         )
     }
 }
@@ -122,6 +146,24 @@ struct UsageSnapshot: Equatable, Sendable {
         if levels.contains(.critical) { return .critical }
         if levels.contains(.warning) { return .warning }
         return .normal
+    }
+
+    var statusBadgeText: String {
+        if additionalUsageOff { return "已暂停" }
+        switch primaryAlert {
+        case .critical:
+            if creditAlert == .critical { return "额度低" }
+            if weeklyAlert == .critical { return "周池高" }
+            if monthlyAlert == .critical { return "月限高" }
+            return "告警"
+        case .warning:
+            if weeklyAlert == .warning { return "周池偏高" }
+            if creditAlert == .warning { return "额度偏低" }
+            if monthlyAlert == .warning { return "月限偏高" }
+            return "偏高"
+        case .normal:
+            return "正常"
+        }
     }
 
     static let empty = UsageSnapshot(

@@ -110,6 +110,8 @@ actor GrokUsageClient {
         let range = TokenRange.make(for: period)
         var totalTokens: Int64 = 0
         var includedTokens: Int64 = 0
+        var contractedCost: Double = 0
+        var pointsByDay: [Date: TokenDayPoint] = [:]
 
         // API rejects ranges longer than 31 days; day/week/month fit in one request.
         let chunks = range.chunks(maxDays: 30)
@@ -132,14 +134,43 @@ actor GrokUsageClient {
             )
             totalTokens += response.totalTokens ?? 0
             includedTokens += response.totalIncludedTokens ?? 0
+            contractedCost += response.totalContractedCost?.value ?? 0
+
+            for series in response.series ?? [] {
+                for point in series.points ?? [] {
+                    guard let day = ISO8601DateParser.date(from: point.dayStartTime) else { continue }
+                    let dayStart = Calendar.current.startOfDay(for: day)
+                    let tokens = point.tokens ?? 0
+                    let included = point.includedTokens ?? 0
+                    let cost = point.contractedCost?.value ?? 0
+                    if let existing = pointsByDay[dayStart] {
+                        pointsByDay[dayStart] = TokenDayPoint(
+                            dayStart: dayStart,
+                            tokens: existing.tokens + tokens,
+                            includedTokens: existing.includedTokens + included,
+                            contractedCost: existing.contractedCost + cost
+                        )
+                    } else {
+                        pointsByDay[dayStart] = TokenDayPoint(
+                            dayStart: dayStart,
+                            tokens: tokens,
+                            includedTokens: included,
+                            contractedCost: cost
+                        )
+                    }
+                }
+            }
         }
 
+        let dailyPoints = pointsByDay.values.sorted { $0.dayStart < $1.dayStart }
         return TokenUsageSummary(
             period: period,
             totalTokens: totalTokens,
             includedTokens: includedTokens,
+            contractedCost: contractedCost,
             rangeStart: range.displayStart,
-            rangeEnd: range.displayEnd
+            rangeEnd: range.displayEnd,
+            dailyPoints: dailyPoints
         )
     }
 
@@ -360,4 +391,36 @@ private struct PrepaidResponse: Decodable {
 private struct DailyUsageResponse: Decodable {
     var totalTokens: Int64?
     var totalIncludedTokens: Int64?
+    var totalContractedCost: FlexibleDouble?
+    var series: [DailyUsageSeries]?
+    var other: DailyUsageSeries?
+}
+
+private struct DailyUsageSeries: Decodable {
+    var points: [DailyUsagePoint]?
+    var totalTokens: Int64?
+    var totalIncludedTokens: Int64?
+    var totalContractedCost: FlexibleDouble?
+}
+
+private struct DailyUsagePoint: Decodable {
+    var dayStartTime: String?
+    var tokens: Int64?
+    var includedTokens: Int64?
+    var contractedCost: FlexibleDouble?
+}
+
+private struct FlexibleDouble: Decodable {
+    var value: Double
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let number = try? container.decode(Double.self) {
+            value = number
+        } else if let string = try? container.decode(String.self), let number = Double(string) {
+            value = number
+        } else {
+            value = 0
+        }
+    }
 }

@@ -86,6 +86,25 @@ enum UsageFormat {
         String(format: "%.1fM", Double(value) / 1_000_000)
     }
 
+    static func costDollars(_ value: Double) -> String {
+        dollars(cents: Int((value * 100).rounded()))
+    }
+
+    static func tokensAndCost(tokens: Int64, cost: Double) -> String {
+        "\(self.tokens(tokens)) · \(costDollars(cost))"
+    }
+
+    static func tokenCompositionDetail(_ summary: TokenUsageSummary) -> String {
+        "Included \(tokens(summary.includedTokens)) · 额外 \(tokens(summary.additionalTokens))"
+    }
+
+    static func weekTrendCaption(points: [TokenDayPoint]) -> String {
+        guard let peak = points.max(by: { $0.tokens < $1.tokens }), peak.tokens > 0 else {
+            return "近7天趋势"
+        }
+        return "近7天趋势 · 峰值 \(resetDate(peak.dayStart)) \(tokens(peak.tokens))"
+    }
+
     static func creditBillingSummary(snapshot: UsageSnapshot) -> String {
         var parts: [String] = ["可用于第三方模型与超额用量"]
         parts.append(snapshot.autoTopUpEnabled ? "自动补款开" : "自动补款关")

@@ -11,7 +11,8 @@ final class UsagePanelView: NSView {
     private let brandIcon = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "Cursor Usage")
     private let subtitleLabel = NSTextField(labelWithString: "菜单栏查看账号用量")
-    private let planBadge = PillLabel(text: "—")
+    private let statusBadge = PillLabel(text: "正常", style: .status(.normal))
+    private let planBadge = PillLabel(text: "—", style: .plan)
 
     private let creditCaption = NSTextField(labelWithString: "剩余额度")
     private let creditValue = NSTextField(labelWithString: "$0.00")
@@ -19,9 +20,12 @@ final class UsagePanelView: NSView {
     private let creditCard = RoundedPanel()
 
     private let tokenCaption = NSTextField(labelWithString: "Token 用量")
-    private let tokenDayRow = MetricRowView(icon: "sun.max", title: "今日", showsProgress: false)
-    private let tokenWeekRow = MetricRowView(icon: "calendar", title: "最近7天", showsProgress: false)
-    private let tokenMonthRow = MetricRowView(icon: "calendar.badge.clock", title: "最近一月", showsProgress: false)
+    private let tokenDayRow = MetricRowView(icon: "sun.max", title: "今日", showsProgress: false, showsComposition: true)
+    private let tokenWeekRow = MetricRowView(icon: "calendar", title: "最近7天", showsProgress: false, showsComposition: true)
+    private let tokenMonthRow = MetricRowView(icon: "calendar.badge.clock", title: "最近一月", showsProgress: false, showsComposition: true)
+    private let trendCaption = NSTextField(labelWithString: "近7天趋势")
+    private let trendSparkline = SparklineView()
+    private let trendCard = RoundedPanel()
 
     private let weeklyRow = MetricRowView(
         icon: "gauge.with.dots.needle.67percent",
@@ -94,7 +98,9 @@ final class UsagePanelView: NSView {
             tokenCard.isHidden = false
 
             subtitleLabel.stringValue = snapshot.account.email
-            planBadge.setText(snapshot.account.planName.uppercased())
+            statusBadge.setText(snapshot.statusBadgeText, style: .status(snapshot.primaryAlert))
+            statusBadge.isHidden = false
+            planBadge.setText(snapshot.account.planName.uppercased(), style: .plan)
             planBadge.isHidden = false
 
             creditValue.stringValue = UsageFormat.dollars(cents: snapshot.creditAvailableCents)
@@ -105,6 +111,11 @@ final class UsagePanelView: NSView {
             applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day)
             applyTokenRow(tokenWeekRow, summary: snapshot.tokenBoard?.week)
             applyTokenRow(tokenMonthRow, summary: snapshot.tokenBoard?.month)
+
+            let weekPoints = snapshot.tokenBoard?.week.dailyPoints ?? []
+            trendCaption.stringValue = UsageFormat.weekTrendCaption(points: weekPoints)
+            trendSparkline.apply(points: weekPoints)
+            trendCard.isHidden = weekPoints.isEmpty
 
             weeklyRow.apply(
                 value: UsageFormat.percentValue(snapshot.weeklyPercent),
@@ -137,9 +148,11 @@ final class UsagePanelView: NSView {
             signedOutStack.isHidden = false
             metricsCard.isHidden = true
             tokenCard.isHidden = true
+            trendCard.isHidden = true
             creditCard.isHidden = true
             alertBanner.isHidden = true
             alertBanner.stringValue = ""
+            statusBadge.isHidden = true
             planBadge.isHidden = true
             creditValue.textColor = .labelColor
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
@@ -170,13 +183,14 @@ final class UsagePanelView: NSView {
 
     private func applyTokenRow(_ row: MetricRowView, summary: TokenUsageSummary?) {
         guard let summary else {
-            row.apply(value: "—", detail: "暂无数据", progress: nil)
+            row.apply(value: "—", detail: "暂无数据", progress: nil, composition: nil)
             return
         }
         row.apply(
-            value: UsageFormat.tokens(summary.totalTokens),
-            detail: "Included \(UsageFormat.tokens(summary.includedTokens)) · 额外 \(UsageFormat.tokens(summary.additionalTokens))",
-            progress: nil
+            value: UsageFormat.tokensAndCost(tokens: summary.totalTokens, cost: summary.contractedCost),
+            detail: UsageFormat.tokenCompositionDetail(summary),
+            progress: nil,
+            composition: (included: summary.includedRatio, extra: max(0, 1 - summary.includedRatio))
         )
     }
 
@@ -206,7 +220,10 @@ final class UsagePanelView: NSView {
         configureLabel(titleLabel, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor)
         configureLabel(subtitleLabel, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
         subtitleLabel.lineBreakMode = .byTruncatingMiddle
+        statusBadge.isHidden = true
         planBadge.isHidden = true
+        statusBadge.setContentHuggingPriority(.required, for: .horizontal)
+        statusBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
         planBadge.setContentHuggingPriority(.required, for: .horizontal)
         planBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -214,7 +231,14 @@ final class UsagePanelView: NSView {
         titleColumn.setContentHuggingPriority(.defaultLow, for: .horizontal)
         titleColumn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        [iconWell, titleColumn, planBadge].forEach { headerRow.addArrangedSubview($0) }
+        let badgeStack = NSStackView(views: [statusBadge, planBadge])
+        badgeStack.orientation = .horizontal
+        badgeStack.alignment = .centerY
+        badgeStack.spacing = 6
+        badgeStack.translatesAutoresizingMaskIntoConstraints = false
+        badgeStack.setContentHuggingPriority(.required, for: .horizontal)
+
+        [iconWell, titleColumn, badgeStack].forEach { headerRow.addArrangedSubview($0) }
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
         headerRow.spacing = 12
@@ -257,6 +281,10 @@ final class UsagePanelView: NSView {
 
         configureLabel(tokenCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
         tokenCaption.alignment = .left
+        configureLabel(trendCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
+        trendCaption.alignment = .left
+        trendSparkline.translatesAutoresizingMaskIntoConstraints = false
+        trendSparkline.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         let tokenDivider1 = Hairline()
         let tokenDivider2 = Hairline()
@@ -298,6 +326,15 @@ final class UsagePanelView: NSView {
         tokenCard.fillColor = NSColor.labelColor.withAlphaComponent(0.06)
         tokenCard.cornerRadius = 12
 
+        let trendBody = column([trendCaption, trendSparkline], spacing: 8)
+        trendBody.alignment = .leading
+        trendCard.contentView = trendBody
+        trendCard.contentInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        trendCard.fillColor = NSColor.labelColor.withAlphaComponent(0.06)
+        trendCard.cornerRadius = 12
+        trendCard.isHidden = true
+        trendSparkline.widthAnchor.constraint(equalTo: trendBody.widthAnchor).isActive = true
+
         let divider = Hairline()
         let metricsColumn = NSView()
         metricsColumn.translatesAutoresizingMaskIntoConstraints = false
@@ -330,14 +367,15 @@ final class UsagePanelView: NSView {
         signedInStack.alignment = .leading
         signedInStack.spacing = 12
         signedInStack.translatesAutoresizingMaskIntoConstraints = false
-        [creditCard, alertBanner, tokenCard, metricsCard, footerLabel].forEach {
+        [creditCard, alertBanner, tokenCard, trendCard, metricsCard, footerLabel].forEach {
             signedInStack.addArrangedSubview($0)
         }
         creditCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         tokenCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        trendCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         metricsCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
         alertBanner.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        [creditCard, alertBanner, tokenCard, metricsCard, footerLabel].forEach {
+        [creditCard, alertBanner, tokenCard, trendCard, metricsCard, footerLabel].forEach {
             $0.setContentHuggingPriority(.required, for: .vertical)
             $0.setContentCompressionResistancePriority(.required, for: .vertical)
         }
@@ -413,6 +451,7 @@ final class UsagePanelView: NSView {
             moreButton.heightAnchor.constraint(equalToConstant: 28),
             metricsCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             tokenCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
+            trendCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             creditCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
             signedOutCard.widthAnchor.constraint(equalTo: signedOutStack.widthAnchor),
             creditBody.widthAnchor.constraint(equalTo: creditCard.widthAnchor, constant: -28)
@@ -574,11 +613,16 @@ private final class MetricRowView: NSView {
     private let valueLabel = NSTextField(labelWithString: "—")
     private let detailLabel = NSTextField(labelWithString: "")
     private let progress = ProgressTrackView()
+    private let composition = IncludedExtraBar()
     private let showsProgress: Bool
-    private var progressHeight: NSLayoutConstraint?
+    private let showsComposition: Bool
+    private var barHeight: NSLayoutConstraint?
+    private var barTopSpacing: NSLayoutConstraint?
+    private var detailTopSpacing: NSLayoutConstraint?
 
-    init(icon: String, title: String, showsProgress: Bool) {
+    init(icon: String, title: String, showsProgress: Bool, showsComposition: Bool = false) {
         self.showsProgress = showsProgress
+        self.showsComposition = showsComposition
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -614,18 +658,29 @@ private final class MetricRowView: NSView {
         detailLabel.lineBreakMode = .byWordWrapping
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        progress.isHidden = !showsProgress
+        progress.isHidden = true
         progress.translatesAutoresizingMaskIntoConstraints = false
         progress.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let progressHeight = progress.heightAnchor.constraint(equalToConstant: showsProgress ? 6 : 0)
-        self.progressHeight = progressHeight
+
+        composition.isHidden = true
+        composition.translatesAutoresizingMaskIntoConstraints = false
+        composition.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let barHeight = progress.heightAnchor.constraint(equalToConstant: 0)
+        let barTopSpacing = progress.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 0)
+        let detailTopSpacing = detailLabel.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 6)
+        self.barHeight = barHeight
+        self.barTopSpacing = barTopSpacing
+        self.detailTopSpacing = detailTopSpacing
 
         addSubview(iconView)
         addSubview(titleLabel)
         addSubview(valueLabel)
         addSubview(progress)
+        addSubview(composition)
         addSubview(detailLabel)
 
+        // Equal-height must be activated only after both views share a superview.
         NSLayoutConstraint.activate([
             iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
             iconView.topAnchor.constraint(equalTo: topAnchor, constant: 1),
@@ -639,12 +694,17 @@ private final class MetricRowView: NSView {
             valueLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
             valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 8),
 
-            progress.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: showsProgress ? 8 : 0),
+            barTopSpacing,
             progress.leadingAnchor.constraint(equalTo: leadingAnchor),
             progress.trailingAnchor.constraint(equalTo: trailingAnchor),
-            progressHeight,
+            barHeight,
 
-            detailLabel.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 6),
+            composition.topAnchor.constraint(equalTo: progress.topAnchor),
+            composition.leadingAnchor.constraint(equalTo: progress.leadingAnchor),
+            composition.trailingAnchor.constraint(equalTo: progress.trailingAnchor),
+            composition.heightAnchor.constraint(equalTo: progress.heightAnchor),
+
+            detailTopSpacing,
             detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -659,6 +719,7 @@ private final class MetricRowView: NSView {
         value: String,
         detail: String,
         progress fraction: Double?,
+        composition parts: (included: Double, extra: Double)? = nil,
         alert: UsageAlertLevel = .normal
     ) {
         valueLabel.stringValue = value
@@ -671,14 +732,26 @@ private final class MetricRowView: NSView {
         case .critical:
             valueLabel.textColor = .systemRed
         }
-        if showsProgress, let fraction {
-            self.progress.progress = fraction
+
+        let showBar: Bool
+        if showsComposition, let parts {
+            self.progress.isHidden = true
+            self.composition.isHidden = false
+            self.composition.includedRatio = parts.included
+            showBar = true
+        } else if showsProgress, let fraction {
+            self.composition.isHidden = true
             self.progress.isHidden = false
-            progressHeight?.constant = 6
+            self.progress.progress = fraction
+            showBar = true
         } else {
             self.progress.isHidden = true
-            progressHeight?.constant = 0
+            self.composition.isHidden = true
+            showBar = false
         }
+        barHeight?.constant = showBar ? 6 : 0
+        barTopSpacing?.constant = showBar ? 8 : 0
+        detailTopSpacing?.constant = 6
         needsLayout = true
     }
 }
@@ -785,21 +858,157 @@ private final class RoundedPanel: NSView {
 }
 
 @MainActor
-private final class PillLabel: NSView {
-    private let label = NSTextField(labelWithString: "")
+private final class IncludedExtraBar: NSView {
+    var includedRatio: Double = 0 {
+        didSet { needsDisplay = true }
+    }
 
-    init(text: String) {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 6)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let bounds = self.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = bounds.height / 2
+        NSColor.separatorColor.withAlphaComponent(0.9).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+
+        let included = min(max(includedRatio, 0), 1)
+        let extra = max(0, 1 - included)
+        guard included > 0 || extra > 0 else { return }
+
+        var cursor = bounds.origin.x
+        if included > 0 {
+            var fill = bounds
+            fill.origin.x = cursor
+            fill.size.width = max(bounds.height, bounds.width * CGFloat(included))
+            NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setFill()
+            NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+            cursor = fill.maxX
+        }
+        if extra > 0 {
+            var fill = bounds
+            fill.origin.x = min(cursor, bounds.maxX - bounds.height)
+            fill.size.width = max(bounds.height, bounds.maxX - fill.origin.x)
+            NSColor.systemOrange.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+        }
+    }
+}
+
+@MainActor
+private final class SparklineView: NSView {
+    private var values: [Double] = []
+    private var peakIndex: Int?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 40)
+    }
+
+    func apply(points: [TokenDayPoint]) {
+        values = points.map { Double($0.tokens) }
+        if let maxValue = values.max(), maxValue > 0 {
+            peakIndex = values.firstIndex(of: maxValue)
+        } else {
+            peakIndex = nil
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let bounds = self.bounds.insetBy(dx: 2, dy: 4)
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
+        let baseline = NSBezierPath()
+        baseline.move(to: NSPoint(x: bounds.minX, y: bounds.minY))
+        baseline.line(to: NSPoint(x: bounds.maxX, y: bounds.minY))
+        baseline.lineWidth = 1
+        baseline.stroke()
+
+        guard values.count >= 2 else { return }
+        let maxValue = max(values.max() ?? 1, 1)
+        let step = bounds.width / CGFloat(values.count - 1)
+
+        let line = NSBezierPath()
+        let fill = NSBezierPath()
+        for (index, value) in values.enumerated() {
+            let x = bounds.minX + CGFloat(index) * step
+            let y = bounds.minY + bounds.height * CGFloat(value / maxValue)
+            let point = NSPoint(x: x, y: y)
+            if index == 0 {
+                line.move(to: point)
+                fill.move(to: NSPoint(x: x, y: bounds.minY))
+                fill.line(to: point)
+            } else {
+                line.line(to: point)
+                fill.line(to: point)
+            }
+        }
+        fill.line(to: NSPoint(x: bounds.maxX, y: bounds.minY))
+        fill.close()
+
+        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.14).setFill()
+        fill.fill()
+
+        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setStroke()
+        line.lineWidth = 1.8
+        line.lineJoinStyle = .round
+        line.stroke()
+
+        if let peakIndex, peakIndex < values.count {
+            let x = bounds.minX + CGFloat(peakIndex) * step
+            let y = bounds.minY + bounds.height * CGFloat(values[peakIndex] / maxValue)
+            let dot = NSRect(x: x - 3, y: y - 3, width: 6, height: 6)
+            NSColor.systemOrange.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        }
+    }
+}
+
+@MainActor
+private final class PillLabel: NSView {
+    enum Style {
+        case plan
+        case status(UsageAlertLevel)
+    }
+
+    private let label = NSTextField(labelWithString: "")
+    private var style: Style = .plan
+
+    init(text: String, style: Style = .plan) {
         super.init(frame: .zero)
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
+        self.style = style
 
         label.stringValue = text
         label.font = .systemFont(ofSize: 10, weight: .semibold)
-        label.textColor = NSColor(calibratedRed: 0.18, green: 0.45, blue: 0.42, alpha: 1)
         label.isBordered = false
         label.drawsBackground = false
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
+        applyStyleColors()
 
         NSLayoutConstraint.activate([
             label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
@@ -815,13 +1024,41 @@ private final class PillLabel: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16).setFill()
+        fillColor.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
     }
 
-    func setText(_ text: String) {
+    func setText(_ text: String, style: Style? = nil) {
         label.stringValue = text
+        if let style {
+            self.style = style
+            applyStyleColors()
+        }
         needsDisplay = true
+    }
+
+    private var fillColor: NSColor {
+        switch style {
+        case .plan:
+            return NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16)
+        case .status(.normal):
+            return NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16)
+        case .status(.warning):
+            return NSColor.systemOrange.withAlphaComponent(0.18)
+        case .status(.critical):
+            return NSColor.systemRed.withAlphaComponent(0.18)
+        }
+    }
+
+    private func applyStyleColors() {
+        switch style {
+        case .plan, .status(.normal):
+            label.textColor = NSColor(calibratedRed: 0.18, green: 0.45, blue: 0.42, alpha: 1)
+        case .status(.warning):
+            label.textColor = NSColor.systemOrange
+        case .status(.critical):
+            label.textColor = NSColor.systemRed
+        }
     }
 }
 
