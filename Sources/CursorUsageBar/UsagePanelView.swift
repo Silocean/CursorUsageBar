@@ -8,28 +8,43 @@ final class UsagePanelView: NSView {
     var onOpenDashboard: (() -> Void)?
     var onQuit: (() -> Void)?
 
+    private let brandIcon = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "Cursor Usage")
     private let subtitleLabel = NSTextField(labelWithString: "菜单栏查看账号用量")
-    private let weeklyTitle = NSTextField(labelWithString: "Weekly included")
-    private let weeklyValue = NSTextField(labelWithString: "—")
-    private let weeklyDetail = NSTextField(labelWithString: "")
-    private let weeklyBar = NSProgressIndicator()
-    private let monthlyTitle = NSTextField(labelWithString: "Additional usage")
-    private let monthlyValue = NSTextField(labelWithString: "—")
-    private let monthlyDetail = NSTextField(labelWithString: "")
-    private let creditTitle = NSTextField(labelWithString: "Credit balance")
-    private let creditValue = NSTextField(labelWithString: "—")
-    private let creditDetail = NSTextField(labelWithString: "剩余额度")
+    private let planBadge = PillLabel(text: "—")
+
+    private let creditCaption = NSTextField(labelWithString: "剩余额度")
+    private let creditValue = NSTextField(labelWithString: "$0.00")
+    private let creditHint = NSTextField(labelWithString: "Additional usage credits")
+
+    private let tokenCaption = NSTextField(labelWithString: "Token 用量")
+    private let tokenDayRow = MetricRowView(icon: "sun.max", title: "今日", showsProgress: false)
+    private let tokenWeekRow = MetricRowView(icon: "calendar", title: "最近7天", showsProgress: false)
+    private let tokenMonthRow = MetricRowView(icon: "calendar.badge.clock", title: "最近一月", showsProgress: false)
+
+    private let weeklyRow = MetricRowView(
+        icon: "gauge.with.dots.needle.67percent",
+        title: "周用量",
+        showsProgress: true
+    )
+    private let monthlyRow = MetricRowView(
+        icon: "chart.line.uptrend.xyaxis",
+        title: "本月额外",
+        showsProgress: false
+    )
+
     private let footerLabel = NSTextField(labelWithString: "")
     private let errorLabel = NSTextField(labelWithString: "")
 
-    private let refreshButton = NSButton(title: "刷新", target: nil, action: nil)
-    private let dashboardButton = NSButton(title: "浏览器打开", target: nil, action: nil)
-    private let authButton = NSButton(title: "登录账号", target: nil, action: nil)
-    private let quitButton = NSButton(title: "退出", target: nil, action: nil)
+    private let refreshButton = NSButton()
+    private let dashboardButton = NSButton()
+    private let authButton = NSButton()
+    private let quitButton = NSButton()
 
     private let signedInStack = NSStackView()
     private let signedOutStack = NSStackView()
+    private let metricsCard = RoundedPanel()
+    private let tokenCard = RoundedPanel()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -41,41 +56,59 @@ final class UsagePanelView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: 320, height: 360)
+        NSSize(width: 336, height: 520)
     }
 
     func apply(service: UsageService) {
         if service.isSignedIn, let snapshot = service.snapshot {
             signedInStack.isHidden = false
             signedOutStack.isHidden = true
-            subtitleLabel.stringValue = "\(snapshot.account.email) · \(snapshot.account.planName)"
+            metricsCard.isHidden = false
+            tokenCard.isHidden = false
 
-            weeklyValue.stringValue = UsageFormat.percentValue(snapshot.weeklyPercent)
-            weeklyDetail.stringValue =
-                "\(UsageFormat.dollars(cents: snapshot.weeklyUsedCents)) / \(UsageFormat.dollars(cents: snapshot.weeklyBudgetCents)) · 重置 \(UsageFormat.resetDate(snapshot.weeklyResetsAt))"
-            weeklyBar.doubleValue = snapshot.weeklyPercent * 100
-
-            monthlyValue.stringValue = UsageFormat.dollars(cents: snapshot.monthlyUsedCents)
-            monthlyDetail.stringValue = "本月已用 · 重置 \(UsageFormat.resetDate(snapshot.monthlyResetsAt))"
+            subtitleLabel.stringValue = snapshot.account.email
+            planBadge.setText(snapshot.account.planName.uppercased())
+            planBadge.isHidden = false
 
             creditValue.stringValue = UsageFormat.dollars(cents: snapshot.creditAvailableCents)
-            creditDetail.stringValue = "剩余额度"
-            footerLabel.stringValue = "更新于 \(UsageFormat.fetchedAt(snapshot.fetchedAt))"
+            creditHint.stringValue = "可用于第三方模型与超额用量"
 
-            authButton.title = "退出登录"
-            authButton.action = #selector(signOutClicked)
+            applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day)
+            applyTokenRow(tokenWeekRow, summary: snapshot.tokenBoard?.week)
+            applyTokenRow(tokenMonthRow, summary: snapshot.tokenBoard?.month)
+
+            weeklyRow.apply(
+                value: UsageFormat.percentValue(snapshot.weeklyPercent),
+                detail: "\(UsageFormat.dollars(cents: snapshot.weeklyUsedCents)) / \(UsageFormat.dollars(cents: snapshot.weeklyBudgetCents)) · \(UsageFormat.resetDate(snapshot.weeklyResetsAt)) 重置",
+                progress: snapshot.weeklyPercent
+            )
+            monthlyRow.apply(
+                value: UsageFormat.dollars(cents: snapshot.monthlyUsedCents),
+                detail: "\(UsageFormat.resetDate(snapshot.monthlyResetsAt)) 重置",
+                progress: nil
+            )
+
+            footerLabel.stringValue = "更新于 \(UsageFormat.fetchedAt(snapshot.fetchedAt))"
+            configureAuthButton(title: "退出登录", symbol: "rectangle.portrait.and.arrow.right", action: #selector(signOutClicked))
         } else {
             signedInStack.isHidden = true
             signedOutStack.isHidden = false
+            metricsCard.isHidden = true
+            tokenCard.isHidden = true
+            planBadge.isHidden = true
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
             footerLabel.stringValue = ""
-            authButton.title = "登录账号"
-            authButton.action = #selector(signInClicked)
+            configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
         }
 
         refreshButton.isEnabled = !service.isRefreshing && service.isSignedIn
-        refreshButton.title = service.isRefreshing ? "刷新中…" : "刷新"
-        dashboardButton.isEnabled = true
+        if service.isRefreshing {
+            refreshButton.title = "刷新中"
+            refreshButton.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
+        } else {
+            refreshButton.title = "刷新"
+            refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        }
 
         if let error = service.lastError, !error.isEmpty {
             errorLabel.isHidden = false
@@ -86,112 +119,221 @@ final class UsagePanelView: NSView {
         }
     }
 
+    private func applyTokenRow(_ row: MetricRowView, summary: TokenUsageSummary?) {
+        guard let summary else {
+            row.apply(value: "—", detail: "暂无数据", progress: nil)
+            return
+        }
+        row.apply(
+            value: UsageFormat.tokens(summary.totalTokens),
+            detail: "Included \(UsageFormat.tokens(summary.includedTokens)) · 额外 \(UsageFormat.tokens(summary.additionalTokens))",
+            progress: nil
+        )
+    }
+
     private func setup() {
         wantsLayer = true
         translatesAutoresizingMaskIntoConstraints = false
 
+        brandIcon.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: nil)
+        brandIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        brandIcon.contentTintColor = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+        brandIcon.translatesAutoresizingMaskIntoConstraints = false
+        brandIcon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        brandIcon.heightAnchor.constraint(equalToConstant: 28).isActive = true
+
+        let iconWell = RoundedPanel()
+        iconWell.fillColor = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.14)
+        iconWell.cornerRadius = 10
+        iconWell.translatesAutoresizingMaskIntoConstraints = false
+        iconWell.addSubview(brandIcon)
+        NSLayoutConstraint.activate([
+            iconWell.widthAnchor.constraint(equalToConstant: 40),
+            iconWell.heightAnchor.constraint(equalToConstant: 40),
+            brandIcon.centerXAnchor.constraint(equalTo: iconWell.centerXAnchor),
+            brandIcon.centerYAnchor.constraint(equalTo: iconWell.centerYAnchor)
+        ])
+
         configureLabel(titleLabel, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor)
         configureLabel(subtitleLabel, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
-        configureLabel(weeklyTitle, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-        configureLabel(weeklyValue, font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), color: .labelColor)
-        configureLabel(weeklyDetail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
-        configureLabel(monthlyTitle, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-        configureLabel(monthlyValue, font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), color: .labelColor)
-        configureLabel(monthlyDetail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
-        configureLabel(creditTitle, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-        configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), color: .labelColor)
-        configureLabel(creditDetail, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
-        configureLabel(footerLabel, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
+        subtitleLabel.lineBreakMode = .byTruncatingMiddle
+        planBadge.isHidden = true
+
+        let titleRow = NSStackView(views: [titleLabel, planBadge])
+        titleRow.orientation = .horizontal
+        titleRow.alignment = .centerY
+        titleRow.spacing = 8
+
+        let titleColumn = column([titleRow, subtitleLabel], spacing: 3)
+        let header = row(left: iconWell, right: titleColumn, spacing: 12)
+        header.alignment = .centerY
+
+        configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
+        configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 28, weight: .semibold), color: .labelColor)
+        configureLabel(creditHint, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
+        creditCaption.alignment = .left
+        creditValue.alignment = .left
+        creditHint.alignment = .left
+        creditValue.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        configureLabel(footerLabel, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
         configureLabel(errorLabel, font: .systemFont(ofSize: 11), color: .systemRed)
         errorLabel.maximumNumberOfLines = 3
         errorLabel.lineBreakMode = .byWordWrapping
-        weeklyDetail.maximumNumberOfLines = 2
-        weeklyDetail.lineBreakMode = .byWordWrapping
-        monthlyDetail.maximumNumberOfLines = 2
-        monthlyDetail.lineBreakMode = .byWordWrapping
 
-        weeklyBar.isIndeterminate = false
-        weeklyBar.minValue = 0
-        weeklyBar.maxValue = 100
-        weeklyBar.doubleValue = 0
-        weeklyBar.style = .bar
-        weeklyBar.translatesAutoresizingMaskIntoConstraints = false
-        weeklyBar.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        let hero = column([creditCaption, creditValue, creditHint], spacing: 4)
+        hero.alignment = .leading
 
-        let header = row(left: iconView("chart.bar.xaxis"), right: column([titleLabel, subtitleLabel]), spacing: 10)
+        configureLabel(tokenCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
+        tokenCaption.alignment = .left
 
-        let weeklyHeader = row(left: weeklyTitle, right: weeklyValue)
-        let weeklyBlock = column([weeklyHeader, weeklyBar, weeklyDetail], spacing: 6)
+        let tokenDivider1 = Hairline()
+        let tokenDivider2 = Hairline()
+        let tokenColumn = NSView()
+        tokenColumn.translatesAutoresizingMaskIntoConstraints = false
+        [tokenCaption, tokenDayRow, tokenDivider1, tokenWeekRow, tokenDivider2, tokenMonthRow].forEach {
+            $0.translatesAutoresizingMaskIntoConstraints = false
+            tokenColumn.addSubview($0)
+        }
+        NSLayoutConstraint.activate([
+            tokenCaption.topAnchor.constraint(equalTo: tokenColumn.topAnchor),
+            tokenCaption.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenCaption.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
 
-        let monthlyHeader = row(left: monthlyTitle, right: monthlyValue)
-        let monthlyBlock = column([monthlyHeader, monthlyDetail], spacing: 6)
+            tokenDayRow.topAnchor.constraint(equalTo: tokenCaption.bottomAnchor, constant: 10),
+            tokenDayRow.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenDayRow.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
 
-        let creditHeader = row(left: creditTitle, right: creditValue)
-        let creditBlock = column([creditHeader, creditDetail], spacing: 6)
+            tokenDivider1.topAnchor.constraint(equalTo: tokenDayRow.bottomAnchor, constant: 10),
+            tokenDivider1.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenDivider1.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
+
+            tokenWeekRow.topAnchor.constraint(equalTo: tokenDivider1.bottomAnchor, constant: 10),
+            tokenWeekRow.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenWeekRow.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
+
+            tokenDivider2.topAnchor.constraint(equalTo: tokenWeekRow.bottomAnchor, constant: 10),
+            tokenDivider2.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenDivider2.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
+
+            tokenMonthRow.topAnchor.constraint(equalTo: tokenDivider2.bottomAnchor, constant: 10),
+            tokenMonthRow.leadingAnchor.constraint(equalTo: tokenColumn.leadingAnchor),
+            tokenMonthRow.trailingAnchor.constraint(equalTo: tokenColumn.trailingAnchor),
+            tokenMonthRow.bottomAnchor.constraint(equalTo: tokenColumn.bottomAnchor)
+        ])
+
+        tokenCard.contentView = tokenColumn
+        tokenCard.contentInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        tokenCard.fillColor = NSColor.labelColor.withAlphaComponent(0.06)
+        tokenCard.cornerRadius = 12
+
+        let divider = Hairline()
+        let metricsColumn = NSView()
+        metricsColumn.translatesAutoresizingMaskIntoConstraints = false
+        weeklyRow.translatesAutoresizingMaskIntoConstraints = false
+        monthlyRow.translatesAutoresizingMaskIntoConstraints = false
+        metricsColumn.addSubview(weeklyRow)
+        metricsColumn.addSubview(divider)
+        metricsColumn.addSubview(monthlyRow)
+        NSLayoutConstraint.activate([
+            weeklyRow.topAnchor.constraint(equalTo: metricsColumn.topAnchor),
+            weeklyRow.leadingAnchor.constraint(equalTo: metricsColumn.leadingAnchor),
+            weeklyRow.trailingAnchor.constraint(equalTo: metricsColumn.trailingAnchor),
+
+            divider.topAnchor.constraint(equalTo: weeklyRow.bottomAnchor, constant: 12),
+            divider.leadingAnchor.constraint(equalTo: metricsColumn.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: metricsColumn.trailingAnchor),
+
+            monthlyRow.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 12),
+            monthlyRow.leadingAnchor.constraint(equalTo: metricsColumn.leadingAnchor),
+            monthlyRow.trailingAnchor.constraint(equalTo: metricsColumn.trailingAnchor),
+            monthlyRow.bottomAnchor.constraint(equalTo: metricsColumn.bottomAnchor)
+        ])
+
+        metricsCard.contentView = metricsColumn
+        metricsCard.contentInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        metricsCard.fillColor = NSColor.labelColor.withAlphaComponent(0.06)
+        metricsCard.cornerRadius = 12
 
         signedInStack.orientation = .vertical
         signedInStack.alignment = .leading
-        signedInStack.spacing = 12
+        signedInStack.spacing = 14
         signedInStack.translatesAutoresizingMaskIntoConstraints = false
-        [weeklyBlock, monthlyBlock, creditBlock, footerLabel].forEach { signedInStack.addArrangedSubview($0) }
+        [hero, tokenCard, metricsCard, footerLabel].forEach { signedInStack.addArrangedSubview($0) }
+        hero.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tokenCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        metricsCard.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let signedOutTitle = NSTextField(labelWithString: "尚未登录")
         configureLabel(signedOutTitle, font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
-        let signedOutBody = NSTextField(labelWithString: "点击下方登录。登录窗口仅用于账号授权，日常查看请用这个下拉面板。")
+        let signedOutBody = NSTextField(labelWithString: "登录后可在此查看周用量、本月额外消耗和剩余 Credit。")
         configureLabel(signedOutBody, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
         signedOutBody.maximumNumberOfLines = 3
         signedOutBody.lineBreakMode = .byWordWrapping
 
+        let signedOutCard = RoundedPanel()
+        signedOutCard.contentView = column([signedOutTitle, signedOutBody], spacing: 6)
+        signedOutCard.contentInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        signedOutCard.fillColor = NSColor.labelColor.withAlphaComponent(0.045)
+        signedOutCard.cornerRadius = 12
+
         signedOutStack.orientation = .vertical
         signedOutStack.alignment = .leading
-        signedOutStack.spacing = 8
+        signedOutStack.spacing = 0
         signedOutStack.translatesAutoresizingMaskIntoConstraints = false
-        signedOutStack.addArrangedSubview(signedOutTitle)
-        signedOutStack.addArrangedSubview(signedOutBody)
+        signedOutStack.addArrangedSubview(signedOutCard)
 
-        styleButton(refreshButton, action: #selector(refreshClicked))
-        styleButton(dashboardButton, action: #selector(dashboardClicked))
-        styleButton(authButton, action: #selector(signInClicked))
-        styleButton(quitButton, action: #selector(quitClicked))
+        styleSecondaryButton(refreshButton, title: "刷新", symbol: "arrow.clockwise", action: #selector(refreshClicked))
+        styleSecondaryButton(dashboardButton, title: "网页", symbol: "safari", action: #selector(dashboardClicked))
+        styleSecondaryButton(quitButton, title: "退出", symbol: "xmark", action: #selector(quitClicked))
+        configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
 
-        let topButtons = NSStackView(views: [refreshButton, dashboardButton])
-        topButtons.orientation = .horizontal
-        topButtons.spacing = 8
-        topButtons.distribution = .fillEqually
+        let actions = NSStackView(views: [refreshButton, dashboardButton, authButton, quitButton])
+        actions.orientation = .horizontal
+        actions.spacing = 6
+        actions.distribution = .fillEqually
+        actions.translatesAutoresizingMaskIntoConstraints = false
 
-        let bottomButtons = NSStackView(views: [authButton, quitButton])
-        bottomButtons.orientation = .horizontal
-        bottomButtons.spacing = 8
-        bottomButtons.distribution = .fillEqually
-
-        let root = NSStackView(views: [
-            header,
-            separator(),
-            signedInStack,
-            signedOutStack,
-            errorLabel,
-            separator(),
-            topButtons,
-            bottomButtons
-        ])
+        let root = NSStackView(views: [header, signedInStack, signedOutStack, errorLabel, actions])
         root.orientation = .vertical
         root.alignment = .leading
-        root.spacing = 10
+        root.spacing = 14
         root.translatesAutoresizingMaskIntoConstraints = false
         addSubview(root)
 
         NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            root.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            root.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
-            widthAnchor.constraint(equalToConstant: 320),
-            topButtons.widthAnchor.constraint(equalTo: root.widthAnchor),
-            bottomButtons.widthAnchor.constraint(equalTo: root.widthAnchor),
-            weeklyBar.widthAnchor.constraint(equalTo: root.widthAnchor),
+            widthAnchor.constraint(equalToConstant: 336),
+            root.topAnchor.constraint(equalTo: topAnchor, constant: 16),
+            root.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            root.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            root.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+
+            header.widthAnchor.constraint(equalTo: root.widthAnchor),
             signedInStack.widthAnchor.constraint(equalTo: root.widthAnchor),
-            signedOutStack.widthAnchor.constraint(equalTo: root.widthAnchor)
+            signedOutStack.widthAnchor.constraint(equalTo: root.widthAnchor),
+            errorLabel.widthAnchor.constraint(equalTo: root.widthAnchor),
+            actions.widthAnchor.constraint(equalTo: root.widthAnchor),
+            metricsCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
+            tokenCard.widthAnchor.constraint(equalTo: signedInStack.widthAnchor),
+            signedOutCard.widthAnchor.constraint(equalTo: signedOutStack.widthAnchor),
+            creditValue.widthAnchor.constraint(equalTo: hero.widthAnchor),
+            creditCaption.widthAnchor.constraint(equalTo: hero.widthAnchor),
+            creditHint.widthAnchor.constraint(equalTo: hero.widthAnchor)
         ])
+    }
+
+    private func configureAuthButton(title: String, symbol: String, action: Selector) {
+        authButton.title = title
+        authButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        authButton.target = self
+        authButton.action = action
+        authButton.imagePosition = .imageLeading
+        authButton.bezelStyle = .rounded
+        authButton.setButtonType(.momentaryPushIn)
+        authButton.isBordered = true
+        authButton.translatesAutoresizingMaskIntoConstraints = false
+        if #available(macOS 14.0, *) {
+            authButton.controlSize = .regular
+        }
     }
 
     private func configureLabel(_ label: NSTextField, font: NSFont, color: NSColor) {
@@ -199,12 +341,16 @@ final class UsagePanelView: NSView {
         label.textColor = color
         label.isEditable = false
         label.isBordered = false
+        label.drawsBackground = false
         label.backgroundColor = .clear
         label.translatesAutoresizingMaskIntoConstraints = false
         label.setContentHuggingPriority(.defaultHigh, for: .vertical)
     }
 
-    private func styleButton(_ button: NSButton, action: Selector) {
+    private func styleSecondaryButton(_ button: NSButton, title: String, symbol: String, action: Selector) {
+        button.title = title
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
         button.target = self
         button.action = action
         button.bezelStyle = .rounded
@@ -213,32 +359,13 @@ final class UsagePanelView: NSView {
         button.heightAnchor.constraint(equalToConstant: 28).isActive = true
     }
 
-    private func iconView(_ name: String) -> NSView {
-        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        let view = NSImageView(image: image ?? NSImage())
-        view.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 22, weight: .semibold)
-        view.contentTintColor = .controlAccentColor
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.widthAnchor.constraint(equalToConstant: 28).isActive = true
-        view.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        return view
-    }
-
-    private func separator() -> NSBox {
-        let box = NSBox()
-        box.boxType = .separator
-        box.translatesAutoresizingMaskIntoConstraints = false
-        box.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
-        return box
-    }
-
     private func row(left: NSView, right: NSView, spacing: CGFloat = 8) -> NSStackView {
         let stack = NSStackView(views: [left, right])
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = spacing
         stack.translatesAutoresizingMaskIntoConstraints = false
-        right.setContentHuggingPriority(.required, for: .horizontal)
+        right.setContentHuggingPriority(.defaultLow, for: .horizontal)
         return stack
     }
 
@@ -256,4 +383,269 @@ final class UsagePanelView: NSView {
     @objc private func signOutClicked() { onSignOut?() }
     @objc private func dashboardClicked() { onOpenDashboard?() }
     @objc private func quitClicked() { onQuit?() }
+}
+
+// MARK: - Supporting views
+
+@MainActor
+private final class MetricRowView: NSView {
+    private let iconView = NSImageView()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let valueLabel = NSTextField(labelWithString: "—")
+    private let detailLabel = NSTextField(labelWithString: "")
+    private let progress = ProgressTrackView()
+    private let showsProgress: Bool
+    private var progressHeight: NSLayoutConstraint?
+
+    init(icon: String, title: String, showsProgress: Bool) {
+        self.showsProgress = showsProgress
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        iconView.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        iconView.contentTintColor = .secondaryLabelColor
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.stringValue = title
+        titleLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.isBordered = false
+        titleLabel.drawsBackground = false
+        titleLabel.alignment = .left
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        valueLabel.textColor = .labelColor
+        valueLabel.isBordered = false
+        valueLabel.drawsBackground = false
+        valueLabel.alignment = .right
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        detailLabel.font = .systemFont(ofSize: 11)
+        detailLabel.textColor = .tertiaryLabelColor
+        detailLabel.isBordered = false
+        detailLabel.drawsBackground = false
+        detailLabel.alignment = .left
+        detailLabel.maximumNumberOfLines = 2
+        detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        progress.isHidden = !showsProgress
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        progress.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let progressHeight = progress.heightAnchor.constraint(equalToConstant: showsProgress ? 6 : 0)
+        self.progressHeight = progressHeight
+
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(valueLabel)
+        addSubview(progress)
+        addSubview(detailLabel)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            iconView.widthAnchor.constraint(equalToConstant: 16),
+            iconView.heightAnchor.constraint(equalToConstant: 16),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
+            titleLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+
+            valueLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            valueLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+            valueLabel.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 8),
+
+            progress.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: showsProgress ? 8 : 0),
+            progress.leadingAnchor.constraint(equalTo: leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: trailingAnchor),
+            progressHeight,
+
+            detailLabel.topAnchor.constraint(equalTo: progress.bottomAnchor, constant: 6),
+            detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func apply(value: String, detail: String, progress fraction: Double?) {
+        valueLabel.stringValue = value
+        detailLabel.stringValue = detail
+        if showsProgress, let fraction {
+            self.progress.progress = fraction
+            self.progress.isHidden = false
+            progressHeight?.constant = 6
+        } else {
+            self.progress.isHidden = true
+            progressHeight?.constant = 0
+        }
+        needsLayout = true
+    }
+}
+
+@MainActor
+private final class ProgressTrackView: NSView {
+    var progress: Double = 0 {
+        didSet { needsDisplay = true }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 6)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let bounds = self.bounds.insetBy(dx: 0, dy: 0)
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = bounds.height / 2
+
+        // Track must stay visible on light popover backgrounds.
+        NSColor.separatorColor.withAlphaComponent(0.9).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+
+        let clamped = min(max(progress, 0), 1)
+        guard clamped > 0 else { return }
+
+        var fill = bounds
+        fill.size.width = max(bounds.height, bounds.width * CGFloat(clamped))
+
+        let color: NSColor
+        if clamped >= 0.9 {
+            color = .systemRed
+        } else if clamped >= 0.7 {
+            color = .systemOrange
+        } else {
+            color = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+        }
+        color.setFill()
+        NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+    }
+}
+
+@MainActor
+private final class RoundedPanel: NSView {
+    var fillColor: NSColor = .clear {
+        didSet { needsDisplay = true }
+    }
+
+    var cornerRadius: CGFloat = 12 {
+        didSet { needsDisplay = true }
+    }
+
+    var contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) {
+        didSet { updateContentConstraints() }
+    }
+
+    var contentView: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            guard let contentView else { return }
+            contentView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(contentView)
+            updateContentConstraints()
+        }
+    }
+
+    private var contentConstraints: [NSLayoutConstraint] = []
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        fillColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+    }
+
+    private func updateContentConstraints() {
+        guard let contentView else { return }
+        NSLayoutConstraint.deactivate(contentConstraints)
+        contentConstraints = [
+            contentView.topAnchor.constraint(equalTo: topAnchor, constant: contentInsets.top),
+            contentView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: contentInsets.left),
+            contentView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -contentInsets.right),
+            contentView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -contentInsets.bottom)
+        ]
+        NSLayoutConstraint.activate(contentConstraints)
+    }
+}
+
+@MainActor
+private final class PillLabel: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(text: String) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+
+        label.stringValue = text
+        label.font = .systemFont(ofSize: 10, weight: .semibold)
+        label.textColor = NSColor(calibratedRed: 0.18, green: 0.45, blue: 0.42, alpha: 1)
+        label.isBordered = false
+        label.drawsBackground = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            heightAnchor.constraint(equalToConstant: 20)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+
+    func setText(_ text: String) {
+        label.stringValue = text
+        needsDisplay = true
+    }
+}
+
+@MainActor
+private final class Hairline: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.withAlphaComponent(0.7).setFill()
+        bounds.fill()
+    }
 }

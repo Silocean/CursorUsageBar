@@ -33,12 +33,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func configurePopover() {
+        // Root view of a popover must use frame-based layout for sizing.
+        panelView.translatesAutoresizingMaskIntoConstraints = true
+        panelView.frame = NSRect(x: 0, y: 0, width: 336, height: 520)
         let controller = NSViewController()
         controller.view = panelView
-        panelView.frame = NSRect(x: 0, y: 0, width: 320, height: 360)
         popover.contentViewController = controller
-        popover.contentSize = NSSize(width: 320, height: 360)
-        popover.behavior = .transient
+        popover.contentSize = NSSize(width: 336, height: 520)
+        // semitransient keeps the panel interactive while switching token periods.
+        popover.behavior = .semitransient
         popover.animates = true
         popover.delegate = self
     }
@@ -68,10 +71,12 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             signedIn: service.isSignedIn
         )
         if let snapshot = service.snapshot, service.isSignedIn {
+            let dayTokens = snapshot.tokenBoard.map { UsageFormat.tokens($0.day.totalTokens) } ?? "—"
             button.toolTip = """
             \(snapshot.account.email)
             周用量 \(UsageFormat.percentValue(snapshot.weeklyPercent))
             剩余额度 \(UsageFormat.dollars(cents: snapshot.creditAvailableCents))
+            今日 Token \(dayTokens)
             """
         } else {
             button.toolTip = "Cursor Usage — 点击查看"
@@ -94,8 +99,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func focusPopover() {
         guard let window = popover.contentViewController?.view.window else { return }
-        window.makeKey()
-        window.makeFirstResponder(panelView)
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func closePopover() {
@@ -105,6 +109,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func startEventMonitor() {
         stopEventMonitor()
+        // Close only when clicking another app; keep clicks inside the popover working.
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
                 self?.closePopover()

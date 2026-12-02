@@ -6,6 +6,56 @@ struct AccountProfile: Equatable, Sendable {
     var subscriptionStatus: String
 }
 
+enum TokenPeriod: String, CaseIterable, Sendable {
+    case day
+    case week
+    case month
+
+    var title: String {
+        switch self {
+        case .day: return "今日"
+        case .week: return "最近7天"
+        case .month: return "最近一月"
+        }
+    }
+}
+
+struct TokenUsageSummary: Equatable, Sendable {
+    var period: TokenPeriod
+    var totalTokens: Int64
+    var includedTokens: Int64
+    var rangeStart: Date
+    var rangeEnd: Date
+
+    var additionalTokens: Int64 {
+        max(0, totalTokens - includedTokens)
+    }
+
+    static func empty(period: TokenPeriod, rangeStart: Date, rangeEnd: Date) -> TokenUsageSummary {
+        TokenUsageSummary(
+            period: period,
+            totalTokens: 0,
+            includedTokens: 0,
+            rangeStart: rangeStart,
+            rangeEnd: rangeEnd
+        )
+    }
+}
+
+struct TokenUsageBoard: Equatable, Sendable {
+    var day: TokenUsageSummary
+    var week: TokenUsageSummary
+    var month: TokenUsageSummary
+
+    func summary(for period: TokenPeriod) -> TokenUsageSummary {
+        switch period {
+        case .day: return day
+        case .week: return week
+        case .month: return month
+        }
+    }
+}
+
 struct UsageSnapshot: Equatable, Sendable {
     var account: AccountProfile
     var weeklyUsedCents: Int
@@ -15,6 +65,7 @@ struct UsageSnapshot: Equatable, Sendable {
     var monthlyResetsAt: Date?
     var creditAvailableCents: Int
     var creditSpentThisMonthCents: Int
+    var tokenBoard: TokenUsageBoard?
     var fetchedAt: Date
 
     var weeklyPercent: Double {
@@ -31,6 +82,7 @@ struct UsageSnapshot: Equatable, Sendable {
         monthlyResetsAt: nil,
         creditAvailableCents: 0,
         creditSpentThisMonthCents: 0,
+        tokenBoard: nil,
         fetchedAt: .distantPast
     )
 }

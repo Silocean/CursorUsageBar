@@ -55,11 +55,13 @@ actor GrokUsageClient {
             "/dashboard/api/dashboard/get-user-prepaid-billing",
             body: ["limit": 50, "skipBalanceCache": false, "skipCardCheck": true]
         )
+        async let tokenTask = fetchTokenBoard()
 
         let me = try await meTask
         let stripe = try await stripeTask
         let usage = try await usageTask
         let prepaid = try await prepaidTask
+        let tokenBoard = try await tokenTask
 
         guard usage.availability == "available" else {
             throw UsageClientError.notSignedIn
@@ -87,7 +89,54 @@ actor GrokUsageClient {
             creditSpentThisMonthCents: Int(prepaid.spentThisMonthCents ?? "0")
                 ?? usage.monthlyUsage?.usedCents
                 ?? 0,
+            tokenBoard: tokenBoard,
             fetchedAt: Date()
+        )
+    }
+
+    func fetchTokenBoard() async throws -> TokenUsageBoard {
+        async let day = fetchTokenUsage(period: .day)
+        async let week = fetchTokenUsage(period: .week)
+        async let month = fetchTokenUsage(period: .month)
+        return try await TokenUsageBoard(day: day, week: week, month: month)
+    }
+
+    func fetchTokenUsage(period: TokenPeriod) async throws -> TokenUsageSummary {
+        guard Self.hasGrokSessionCookies(cookies) else { throw UsageClientError.notSignedIn }
+
+        let range = TokenRange.make(for: period)
+        var totalTokens: Int64 = 0
+        var includedTokens: Int64 = 0
+
+        // API rejects ranges longer than 31 days; day/week/month fit in one request.
+        let chunks = range.chunks(maxDays: 30)
+        guard !chunks.isEmpty else {
+            return TokenUsageSummary.empty(
+                period: period,
+                rangeStart: range.displayStart,
+                rangeEnd: range.displayEnd
+            )
+        }
+
+        for chunk in chunks {
+            let response: DailyUsageResponse = try await post(
+                "/dashboard/api/dashboard/v2/query-daily-usage",
+                body: [
+                    "scope": "user",
+                    "startTime": ISO8601DateParser.string(from: chunk.start),
+                    "endTime": ISO8601DateParser.string(from: chunk.end)
+                ]
+            )
+            totalTokens += response.totalTokens ?? 0
+            includedTokens += response.totalIncludedTokens ?? 0
+        }
+
+        return TokenUsageSummary(
+            period: period,
+            totalTokens: totalTokens,
+            includedTokens: includedTokens,
+            rangeStart: range.displayStart,
+            rangeEnd: range.displayEnd
         )
     }
 
@@ -194,9 +243,73 @@ private enum ISO8601DateParser {
         return f
     }()
 
+    private static let apiFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+        return f
+    }()
+
     static func date(from string: String?) -> Date? {
         guard let string else { return nil }
         return withFraction.date(from: string) ?? plain.date(from: string)
+    }
+
+    static func string(from date: Date) -> String {
+        apiFormatter.string(from: date)
+    }
+}
+
+private struct TokenRange {
+    var displayStart: Date
+    var displayEnd: Date
+    var queryStart: Date
+    var queryEndExclusive: Date
+
+    static func make(for period: TokenPeriod, now: Date = Date(), calendar: Calendar = .current) -> TokenRange {
+        let startOfToday = calendar.startOfDay(for: now)
+        let endExclusive = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? now
+
+        switch period {
+        case .day:
+            return TokenRange(
+                displayStart: startOfToday,
+                displayEnd: startOfToday,
+                queryStart: startOfToday,
+                queryEndExclusive: endExclusive
+            )
+        case .week:
+            // Rolling last 7 days (including today).
+            let start = calendar.date(byAdding: .day, value: -6, to: startOfToday) ?? startOfToday
+            return TokenRange(
+                displayStart: start,
+                displayEnd: startOfToday,
+                queryStart: start,
+                queryEndExclusive: endExclusive
+            )
+        case .month:
+            // Rolling last 30 days (including today); API max range is 31 days.
+            let start = calendar.date(byAdding: .day, value: -29, to: startOfToday) ?? startOfToday
+            return TokenRange(
+                displayStart: start,
+                displayEnd: startOfToday,
+                queryStart: start,
+                queryEndExclusive: endExclusive
+            )
+        }
+    }
+
+    func chunks(maxDays: Int, calendar: Calendar = .current) -> [(start: Date, end: Date)] {
+        var result: [(start: Date, end: Date)] = []
+        var cursor = queryStart
+        while cursor < queryEndExclusive {
+            let proposed = calendar.date(byAdding: .day, value: maxDays, to: cursor) ?? queryEndExclusive
+            let end = min(proposed, queryEndExclusive)
+            result.append((cursor, end))
+            cursor = end
+        }
+        return result
     }
 }
 
@@ -235,4 +348,9 @@ private struct UsageStatusResponse: Decodable {
 private struct PrepaidResponse: Decodable {
     var availableCents: String?
     var spentThisMonthCents: String?
+}
+
+private struct DailyUsageResponse: Decodable {
+    var totalTokens: Int64?
+    var totalIncludedTokens: Int64?
 }

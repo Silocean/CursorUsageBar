@@ -48,7 +48,6 @@ final class UsageService {
             await client.clearSession()
             stopAutoRefresh()
         } catch {
-            // Keep existing session on transient failures.
             lastError = error.localizedDescription
         }
     }

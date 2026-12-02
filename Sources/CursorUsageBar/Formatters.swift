@@ -56,4 +56,9 @@ enum UsageFormat {
         let credit = dollars(cents: snapshot.creditAvailableCents)
         return "\(weekly) · \(credit)"
     }
+
+    static func tokens(_ value: Int64) -> String {
+        // Always express in millions (never B/K).
+        String(format: "%.1fM", Double(value) / 1_000_000)
+    }
 }

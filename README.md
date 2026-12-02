@@ -7,9 +7,10 @@ macOS 菜单栏应用：显示当前登录的 Cursor / Grok 账号用量。
 - 菜单栏常驻显示：`周用量% · Credit余额`
 - **点击图标弹出紧凑下拉面板**（不是网页）：
   - 登录邮箱 / 套餐
+  - Credit balance（剩余额度）
+  - Token 用量（同时显示今日 / 最近7天 / 最近一月）
   - Weekly included usage
   - Additional usage（本月已用）
-  - Credit balance（剩余额度）
 - 登录仅在需要时打开独立授权窗口
 - 会话保存在 `~/Library/Application Support/CursorUsageBar/`
 - 默认每 1 分钟自动刷新
