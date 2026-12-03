@@ -153,16 +153,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func resizePopoverToFitContent() {
         let size = panelView.preferredPopoverSize()
-        let frame = panelView.frame
-        let drifted = frame.origin != .zero || panelView.bounds.origin != .zero
-        let sizeChanged = abs(frame.width - size.width) > 0.5
-            || abs(frame.height - size.height) > 0.5
-            || abs(popover.contentSize.width - size.width) > 0.5
+        let sizeChanged = abs(popover.contentSize.width - size.width) > 0.5
             || abs(popover.contentSize.height - size.height) > 0.5
-        guard drifted || sizeChanged else { return }
-        // A non-zero origin sticks after a later refresh and shifts every label left.
-        panelView.setBoundsOrigin(.zero)
-        panelView.frame = NSRect(origin: .zero, size: size)
+        guard sizeChanged else { return }
+        // Leave frame.origin alone. Zeroing it on refresh shifts the panel
+        // left inside the popover, and that origin sticks.
         popover.contentSize = size
     }
 

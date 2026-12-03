@@ -69,6 +69,19 @@ final class UsagePanelView: NSView {
         NSSize(width: 336, height: NSView.noIntrinsicMetric)
     }
 
+    /// NSPopover writes a non-zero bounds origin after contentSize changes.
+    /// That offset sticks and draws every label left of the 16pt inset.
+    override func setBoundsOrigin(_ newOrigin: NSPoint) {
+        super.setBoundsOrigin(window == nil ? newOrigin : .zero)
+    }
+
+    override func layout() {
+        super.layout()
+        if window != nil, bounds.origin != .zero {
+            super.setBoundsOrigin(.zero)
+        }
+    }
+
     /// Size popover to content; avoid a fixed tall frame that stretches the credit block.
     func preferredPopoverSize() -> NSSize {
         layoutSubtreeIfNeeded()
