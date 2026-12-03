@@ -256,21 +256,27 @@ final class UsagePanelView: NSView {
         creditCaption.alignment = .left
         creditValue.alignment = .left
         creditHint.alignment = .left
-        creditHint.maximumNumberOfLines = 3
+        creditHint.maximumNumberOfLines = 2
         creditHint.lineBreakMode = .byWordWrapping
+        // Full card text width (336 - 32 - 28). A smaller wrap width stacks the
+        // hint into a narrow column under the amount.
+        pinWrappingWidth(creditHint, width: 276)
         creditValue.setContentHuggingPriority(.defaultLow, for: .horizontal)
         configureLabel(alertBanner, font: .systemFont(ofSize: 11, weight: .medium), color: .systemOrange)
         alertBanner.maximumNumberOfLines = 3
         alertBanner.lineBreakMode = .byWordWrapping
+        pinWrappingWidth(alertBanner, width: 304)
         alertBanner.isHidden = true
         configureLabel(footerLabel, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor)
         configureLabel(errorLabel, font: .systemFont(ofSize: 11), color: .systemRed)
         errorLabel.maximumNumberOfLines = 3
         errorLabel.lineBreakMode = .byWordWrapping
+        pinWrappingWidth(errorLabel, width: 304)
 
         let creditBody = column([creditCaption, creditValue, creditHint], spacing: 3)
         creditBody.alignment = .leading
         creditBody.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        creditHint.widthAnchor.constraint(equalTo: creditBody.widthAnchor).isActive = true
 
         creditCard.contentView = creditBody
         creditCard.contentInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
@@ -286,6 +292,9 @@ final class UsagePanelView: NSView {
         tokenCaption.alignment = .left
         configureLabel(trendCaption, font: .systemFont(ofSize: 11, weight: .medium), color: .secondaryLabelColor)
         trendCaption.alignment = .left
+        trendCaption.maximumNumberOfLines = 2
+        trendCaption.lineBreakMode = .byWordWrapping
+        pinWrappingWidth(trendCaption, width: 280)
         trendSparkline.translatesAutoresizingMaskIntoConstraints = false
         trendSparkline.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
@@ -389,6 +398,7 @@ final class UsagePanelView: NSView {
         configureLabel(signedOutBody, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
         signedOutBody.maximumNumberOfLines = 3
         signedOutBody.lineBreakMode = .byWordWrapping
+        pinWrappingWidth(signedOutBody, width: 276)
 
         let signedOutCard = RoundedPanel()
         signedOutCard.contentView = column([signedOutTitle, signedOutBody], spacing: 6)
@@ -534,6 +544,13 @@ final class UsagePanelView: NSView {
         }
     }
 
+    /// Keep wrapping labels from reporting a single-line intrinsic width.
+    private func pinWrappingWidth(_ label: NSTextField, width: CGFloat) {
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.preferredMaxLayoutWidth = width
+    }
+
     private func configureLabel(_ label: NSTextField, font: NSFont, color: NSColor) {
         label.font = font
         label.textColor = color
@@ -659,6 +676,9 @@ private final class MetricRowView: NSView {
         detailLabel.alignment = .left
         detailLabel.maximumNumberOfLines = 2
         detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detailLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        detailLabel.preferredMaxLayoutWidth = 280
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
 
         progress.isHidden = true
