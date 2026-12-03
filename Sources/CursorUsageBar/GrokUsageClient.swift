@@ -24,13 +24,15 @@ actor GrokUsageClient {
         Self.hasGrokSessionCookies(cookies)
     }
 
-    /// Keep cookies in memory only. Persist after `fetchSnapshot()` succeeds.
+    /// Install cookies and persist immediately so quit/relaunch keeps the session
+    /// even if a later refresh fails.
     func installCookies(_ cookies: [PersistedCookie]) throws {
         let filtered = Self.usableCookies(cookies)
         guard Self.hasGrokSessionCookies(filtered) else {
             throw UsageClientError.notSignedIn
         }
         self.cookies = filtered
+        try SessionStore.saveCookies(filtered)
     }
 
     func persistCurrentSession() throws {
@@ -63,16 +65,17 @@ actor GrokUsageClient {
         let prepaid = try await prepaidTask
         let tokenBoard = try await tokenTask
 
+        // Auth succeeded — persist before interpreting usage availability so a
+        // temporary "unavailable" response cannot wipe the next launch session.
+        try persistCurrentSession()
+
         guard usage.availability == "available" else {
-            throw UsageClientError.notSignedIn
+            throw UsageClientError.usageUnavailable
         }
 
         let plan = stripe.planAccess?.cursorPlanId
             ?? stripe.membershipType
             ?? "unknown"
-
-        // Session is valid — persist for next launch.
-        try persistCurrentSession()
 
         return UsageSnapshot(
             account: AccountProfile(
@@ -254,8 +257,14 @@ actor GrokUsageClient {
     }
 
     static func hasGrokSessionCookies(_ cookies: [PersistedCookie]) -> Bool {
-        cookies.contains { cookie in
-            cookie.domain.lowercased().contains("grok.com")
+        let sessionNames: Set<String> = [
+            "sso",
+            "sso-rw",
+            "WorkosCursorSessionToken"
+        ]
+        return cookies.contains { cookie in
+            sessionNames.contains(cookie.name)
+                && cookie.domain.lowercased().contains("grok.com")
         }
     }
 

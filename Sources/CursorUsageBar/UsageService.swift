@@ -42,11 +42,14 @@ final class UsageService {
             isSignedIn = true
             lastError = nil
         } catch let error as UsageClientError where error == .notSignedIn {
-            isSignedIn = false
-            snapshot = nil
+            // Keep persisted cookies. Transient 401/403 used to clear the store
+            // here, which forced a full re-login after quit/relaunch.
+            isSignedIn = await client.hasSession
+            if !isSignedIn {
+                snapshot = nil
+                stopAutoRefresh()
+            }
             lastError = "登录会话无效，请重新登录"
-            await client.clearSession()
-            stopAutoRefresh()
         } catch {
             lastError = error.localizedDescription
         }

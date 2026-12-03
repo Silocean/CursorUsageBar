@@ -190,7 +190,10 @@ final class UsagePanelView: NSView {
             value: UsageFormat.tokensAndCost(tokens: summary.totalTokens, cost: summary.contractedCost),
             detail: UsageFormat.tokenCompositionDetail(summary),
             progress: nil,
-            composition: (included: summary.includedRatio, extra: max(0, 1 - summary.includedRatio))
+            composition: (
+                included: summary.compositionIncludedRatio,
+                extra: max(0, 1 - summary.compositionIncludedRatio)
+            )
         )
     }
 
@@ -889,19 +892,24 @@ private final class IncludedExtraBar: NSView {
         let extra = max(0, 1 - included)
         guard included > 0 || extra > 0 else { return }
 
-        var cursor = bounds.origin.x
-        if included > 0 {
+        if extra <= 0 {
+            NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            return
+        }
+
+        let includedWidth = bounds.width * CGFloat(included)
+        if includedWidth > 0 {
             var fill = bounds
-            fill.origin.x = cursor
-            fill.size.width = max(bounds.height, bounds.width * CGFloat(included))
+            fill.size.width = includedWidth
             NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setFill()
             NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
-            cursor = fill.maxX
         }
-        if extra > 0 {
+        let extraWidth = bounds.width - includedWidth
+        if extraWidth > 0.5 {
             var fill = bounds
-            fill.origin.x = min(cursor, bounds.maxX - bounds.height)
-            fill.size.width = max(bounds.height, bounds.maxX - fill.origin.x)
+            fill.origin.x = bounds.origin.x + includedWidth
+            fill.size.width = extraWidth
             NSColor.systemOrange.withAlphaComponent(0.85).setFill()
             NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
         }

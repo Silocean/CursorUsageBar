@@ -49,6 +49,15 @@ struct TokenUsageSummary: Equatable, Sendable {
         return min(1, Double(includedTokens) / Double(totalTokens))
     }
 
+    /// Ratio used by the composition bar. Matches `UsageFormat.tokens`, which
+    /// rounds values below 0.05M to `0.0M` — otherwise a tiny non-included
+    /// remainder still paints a visible orange tip while the label says 0.0M.
+    var compositionIncludedRatio: Double {
+        guard totalTokens > 0 else { return 0 }
+        if additionalTokens < 50_000 { return 1 }
+        return includedRatio
+    }
+
     var peakDay: TokenDayPoint? {
         dailyPoints.max(by: { $0.tokens < $1.tokens })
     }
@@ -194,6 +203,7 @@ struct PersistedCookie: Codable, Equatable, Sendable {
 
 enum UsageClientError: LocalizedError, Equatable {
     case notSignedIn
+    case usageUnavailable
     case httpStatus(Int)
     case invalidResponse
     case transport(String)
@@ -202,6 +212,8 @@ enum UsageClientError: LocalizedError, Equatable {
         switch self {
         case .notSignedIn:
             return "尚未登录，请先登录 Grok / Cursor 账号"
+        case .usageUnavailable:
+            return "用量暂不可用，请稍后重试"
         case .httpStatus(let code):
             return "请求失败（HTTP \(code)）"
         case .invalidResponse:
