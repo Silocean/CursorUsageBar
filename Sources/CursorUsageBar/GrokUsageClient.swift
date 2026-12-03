@@ -1,19 +1,218 @@
+import AppKit
 import Foundation
+import WebKit
+
+/// The dashboard page in the login window is already past Cloudflare.
+/// Replaying those cookies through URLSession gets a 403 challenge page, which
+/// the panel treats as a signed-out session. Read the same APIs from the page.
+@MainActor
+final class DashboardWebSession: NSObject {
+    static let shared = DashboardWebSession()
+
+    private var webView: WKWebView?
+    private var hostWindow: NSWindow?
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private override init() {
+        super.init()
+        WebFetchParser.selfCheck()
+    }
+
+    func use(_ webView: WKWebView) {
+        self.webView = webView
+    }
+
+    func retain(_ webView: WKWebView) {
+        webView.navigationDelegate = nil
+        webView.translatesAutoresizingMaskIntoConstraints = true
+        let window = HiddenWindow(
+            contentRect: NSRect(x: -16000, y: -16000, width: 900, height: 700),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.isExcludedFromWindowsMenu = true
+        window.collectionBehavior = [.transient, .ignoresCycle]
+        window.contentView = webView
+        window.orderFrontRegardless()
+        hostWindow?.close()
+        hostWindow = window
+        self.webView = webView
+    }
+
+    func reset() {
+        webView?.stopLoading()
+        webView = nil
+        hostWindow?.close()
+        hostWindow = nil
+    }
+
+    func perform(
+        url: URL,
+        method: String,
+        body: Data?,
+        csrf: String,
+        cookies: [PersistedCookie]
+    ) async throws -> (Int, Data) {
+        await acquire()
+        defer { release() }
+        let webView = try await ensurePage(cookies: cookies)
+        let raw: Any?
+        do {
+            raw = try await webView.callAsyncJavaScript(
+                Self.fetchScript,
+                arguments: [
+                    "url": url.absoluteString,
+                    "method": method,
+                    "body": body.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+                    "csrf": csrf
+                ],
+                in: nil,
+                contentWorld: .page
+            )
+        } catch {
+            throw UsageClientError.transport(error.localizedDescription)
+        }
+        return try WebFetchParser.parse(raw)
+    }
+
+    private func ensurePage(cookies: [PersistedCookie]) async throws -> WKWebView {
+        let webView = self.webView ?? makeWebView()
+        if Self.onDashboard(webView) { return webView }
+        await apply(cookies, to: webView)
+        if webView.url?.host?.lowercased().contains("grok.com") != true {
+            webView.load(URLRequest(url: URL(string: "https://grok.com/dashboard/usage")!))
+        }
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if Self.onDashboard(webView) { return webView }
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        throw UsageClientError.notSignedIn
+    }
+
+    private func makeWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
+        retain(webView)
+        return webView
+    }
+
+    private func apply(_ cookies: [PersistedCookie], to webView: WKWebView) async {
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        for cookie in cookies {
+            guard let http = Self.httpCookie(from: cookie) else { continue }
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                store.setCookie(http) { cont.resume() }
+            }
+        }
+    }
+
+    private static func onDashboard(_ webView: WKWebView) -> Bool {
+        let host = webView.url?.host?.lowercased() ?? ""
+        guard host.contains("grok.com") else { return false }
+        let title = (webView.title ?? "").lowercased()
+        if title.contains("just a moment") || title.contains("请稍候") || title.contains("attention required") {
+            return false
+        }
+        return true
+    }
+
+    private static func httpCookie(from cookie: PersistedCookie) -> HTTPCookie? {
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: cookie.name,
+            .value: cookie.value,
+            .domain: cookie.domain,
+            .path: cookie.path.isEmpty ? "/" : cookie.path
+        ]
+        if cookie.isSecure { props[.secure] = "TRUE" }
+        if let expires = cookie.expiresDate { props[.expires] = expires }
+        return HTTPCookie(properties: props)
+    }
+
+    private func acquire() async {
+        if !busy {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    private func release() {
+        if waiters.isEmpty {
+            busy = false
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+
+    private static let fetchScript = """
+    const headers = { "Accept": "application/json" };
+    const prefix = "cursor-csrf-token=";
+    const row = document.cookie.split("; ").find((item) => item.startsWith(prefix));
+    const fromDoc = row ? decodeURIComponent(row.slice(prefix.length)) : "";
+    const token = csrf || fromDoc;
+    if (token) headers["x-cursor-csrf-token"] = token;
+    const opts = { method: method, credentials: "include", headers: headers };
+    if (body) {
+      headers["Content-Type"] = "application/json";
+      opts.body = body;
+    }
+    const res = await fetch(url, opts);
+    const text = await res.text();
+    return { status: res.status, body: text };
+    """
+}
+
+private final class HiddenWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+enum WebFetchParser {
+    static func parse(_ raw: Any?) throws -> (Int, Data) {
+        guard let dict = raw as? [String: Any] else {
+            throw UsageClientError.invalidResponse
+        }
+        let status: Int
+        if let value = dict["status"] as? Int {
+            status = value
+        } else if let value = dict["status"] as? NSNumber {
+            status = value.intValue
+        } else {
+            throw UsageClientError.invalidResponse
+        }
+        guard let text = dict["body"] as? String, let data = text.data(using: .utf8) else {
+            throw UsageClientError.invalidResponse
+        }
+        return (status, data)
+    }
+
+    static func selfCheck() {
+        let (status, data) = try! parse(["status": NSNumber(value: 204), "body": ""])
+        precondition(status == 204 && data.isEmpty)
+        do {
+            _ = try parse(["status": "nope"])
+            preconditionFailure("parser accepted a bad status")
+        } catch UsageClientError.invalidResponse {
+        } catch {
+            preconditionFailure("unexpected parser error \(error)")
+        }
+    }
+}
 
 actor GrokUsageClient {
     static let shared = GrokUsageClient()
 
     private let baseURL = URL(string: "https://grok.com")!
-    private let session: URLSession
     private var cookies: [PersistedCookie] = []
 
     private init() {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: config)
         cookies = Self.usableCookies(SessionStore.loadCookies())
         if cookies.isEmpty {
             SessionStore.clear()
@@ -45,6 +244,9 @@ actor GrokUsageClient {
     func clearSession() {
         cookies = []
         SessionStore.clear()
+        Task { @MainActor in
+            DashboardWebSession.shared.reset()
+        }
     }
 
     func fetchSnapshot() async throws -> UsageSnapshot {
@@ -210,21 +412,21 @@ actor GrokUsageClient {
     }
 
     private func send<T: Decodable>(_ request: URLRequest) async throws -> T {
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw UsageClientError.transport(error.localizedDescription)
-        }
-        guard let http = response as? HTTPURLResponse else {
+        guard let url = request.url?.absoluteURL else {
             throw UsageClientError.invalidResponse
         }
-        if http.statusCode == 401 || http.statusCode == 403 {
+        let (status, data) = try await DashboardWebSession.shared.perform(
+            url: url,
+            method: request.httpMethod ?? "GET",
+            body: request.httpBody,
+            csrf: cookies.first(where: { $0.name == "cursor-csrf-token" })?.value ?? "",
+            cookies: cookies
+        )
+        if status == 401 || status == 403 {
             throw UsageClientError.notSignedIn
         }
-        guard (200..<300).contains(http.statusCode) else {
-            throw UsageClientError.httpStatus(http.statusCode)
+        guard (200..<300).contains(status) else {
+            throw UsageClientError.httpStatus(status)
         }
         do {
             return try JSONDecoder().decode(T.self, from: data)

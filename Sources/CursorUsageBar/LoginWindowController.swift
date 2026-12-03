@@ -1,6 +1,22 @@
 import AppKit
 import WebKit
 
+enum LoginCookie {
+    /// `sa-user-id*` is Segment's anonymous id. The signed-out accounts page sets it
+    /// immediately, so it must not count as a session or the window leaves the login form.
+    static func looksSignedIn(names: [String]) -> Bool {
+        names.contains { name in
+            let name = name.lowercased()
+            return name.contains("session") || name.contains("token")
+        }
+    }
+
+    static func selfCheck() {
+        precondition(!looksSignedIn(names: ["sa-user-id", "sa-user-id-v2", "sa-user-id-v4", "__cf_bm"]))
+        precondition(looksSignedIn(names: ["__Secure-authjs.session-token"]))
+    }
+}
+
 @MainActor
 final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDelegate {
     private var window: NSWindow?
@@ -17,6 +33,7 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
         }
         isFinishing = false
         didNavigateToGrok = false
+        LoginCookie.selfCheck()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             self.continuation = continuation
             present()
@@ -89,14 +106,7 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
         // Still on accounts page after auth cookies appear — force jump to grok dashboard.
         if host.contains("accounts.x.ai") {
             let cookies = await readCookies(from: webView)
-            let looksSignedIn = cookies.contains {
-                let name = $0.name.lowercased()
-                return name.contains("session")
-                    || name.contains("token")
-                    || name == "sa-user-id"
-                    || name == "sa-user-id-v2"
-                    || name == "sa-user-id-v4"
-            }
+            let looksSignedIn = LoginCookie.looksSignedIn(names: cookies.map(\.name))
             if looksSignedIn && !didNavigateToGrok {
                 didNavigateToGrok = true
                 webView.load(URLRequest(url: URL(string: "https://grok.com/dashboard/usage")!))
@@ -123,6 +133,7 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
             return false
         }
 
+        DashboardWebSession.shared.use(webView)
         do {
             try await GrokUsageClient.shared.installCookies(relevant)
             _ = try await GrokUsageClient.shared.fetchSnapshot()
@@ -161,6 +172,10 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
 
         let cont = continuation
         continuation = nil
+
+        if case .success = result, let webView {
+            DashboardWebSession.shared.retain(webView)
+        }
 
         if let window {
             window.delegate = nil
