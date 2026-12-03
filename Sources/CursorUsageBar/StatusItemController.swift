@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 final class StatusItemController: NSObject, NSPopoverDelegate {
@@ -9,9 +10,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private let loginController = LoginWindowController()
     private var isLoggingIn = false
     private var eventMonitor: Any?
-    private var displayedWeeklyPercent: Double?
-    private var displayedCreditCents: Int?
-    private var titleAnimationTask: Task<Void, Never>?
+    private let titleModel = MenuBarTitleModel()
+    private var titleHost: NSHostingView<MenuBarTitleView>?
     private var didAttemptStatusItemRecovery = false
 
     override init() {
@@ -19,7 +19,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         // so Control Center sees a real host even if panel setup fails later.
         statusItem = NSStatusBar.system.statusItem(withLength: 88)
         super.init()
-        statusItem.autosaveName = "CursorUsageBar.StatusItem.v4"
+        statusItem.autosaveName = "CursorUsageBar.StatusItem.v5"
         statusItem.isVisible = true
         configureStatusItem()
         appendBootLog("status item configured button=\(statusItem.button != nil)")
@@ -49,15 +49,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         didAttemptStatusItemRecovery = true
         appendBootLog("recreating status item")
-        let previousTitle = statusItem.button?.title ?? "Usage"
         NSStatusBar.system.removeStatusItem(statusItem)
 
         let replacement = NSStatusBar.system.statusItem(withLength: 88)
-        replacement.autosaveName = "CursorUsageBar.StatusItem.v4.recovered"
+        replacement.autosaveName = "CursorUsageBar.StatusItem.v5.recovered"
         replacement.isVisible = true
         statusItem = replacement
+        titleHost = nil
         configureStatusItem()
-        statusItem.button?.title = previousTitle
+        updateMenuBarTitle(animated: false)
     }
 
     private func configureStatusItem() {
@@ -65,25 +65,31 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             appendBootLog("statusItem.button is nil")
             return
         }
-        button.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        if let icon = NSImage(systemSymbolName: "chart.bar.fill", accessibilityDescription: "Cursor Usage") {
-            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            button.image = icon.withSymbolConfiguration(config)
-            button.image?.isTemplate = true
-            button.imagePosition = .imageLeading
-        } else {
-            button.image = nil
-            button.imagePosition = .noImage
-        }
-        button.title = "Usage"
+        // SwiftUI host owns the visible label (numericText transitions).
+        button.title = ""
+        button.image = nil
+        button.imagePosition = .noImage
         button.appearsDisabled = false
         button.isEnabled = true
         button.target = self
         button.action = #selector(togglePopover(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.toolTip = "Cursor Usage"
+
+        titleHost?.removeFromSuperview()
+        let host = NSHostingView(rootView: MenuBarTitleView(model: titleModel))
+        host.sizingOptions = [.intrinsicContentSize]
+        host.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(host)
+        NSLayoutConstraint.activate([
+            host.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 4),
+            host.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -4),
+            host.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+        ])
+        titleHost = host
+
         statusItem.isVisible = true
-        statusItem.length = NSStatusItem.variableLength
+        resizeStatusItemToTitle()
     }
 
     private func configurePopover() {
@@ -155,71 +161,35 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     private func updateMenuBarTitle(animated: Bool) {
-        guard let button = statusItem.button else { return }
-
-        guard service.isSignedIn, let snapshot = service.snapshot else {
-            titleAnimationTask?.cancel()
-            titleAnimationTask = nil
-            displayedWeeklyPercent = nil
-            displayedCreditCents = nil
-            button.title = "Usage"
-            return
-        }
-
-        let targetPercent = snapshot.weeklyPercent
-        let targetCents = snapshot.creditAvailableCents
-        let fromPercent = displayedWeeklyPercent ?? targetPercent
-        let fromCents = displayedCreditCents ?? targetCents
-        let percentDelta = abs(targetPercent - fromPercent)
-        let centsDelta = abs(targetCents - fromCents)
-
-        let shouldAnimate = animated
-            && displayedWeeklyPercent != nil
-            && (percentDelta >= 0.0005 || centsDelta >= 1)
-
-        guard shouldAnimate else {
-            titleAnimationTask?.cancel()
-            titleAnimationTask = nil
-            displayedWeeklyPercent = targetPercent
-            displayedCreditCents = targetCents
-            button.title = UsageFormat.menuBarTitle(
-                weeklyPercent: targetPercent,
-                creditCents: targetCents
-            )
-            return
-        }
-
-        titleAnimationTask?.cancel()
-        titleAnimationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let duration: CFTimeInterval = 0.55
-            let start = CACurrentMediaTime()
-
-            while !Task.isCancelled {
-                let progress = min(1, (CACurrentMediaTime() - start) / duration)
-                let eased = 1 - pow(1 - progress, 3)
-                let percent = fromPercent + (targetPercent - fromPercent) * eased
-                let cents = Int((Double(fromCents) + Double(targetCents - fromCents) * eased).rounded())
-
-                button.title = UsageFormat.menuBarTitle(
-                    weeklyPercent: percent,
-                    creditCents: cents
-                )
-                self.displayedWeeklyPercent = percent
-                self.displayedCreditCents = cents
-
-                if progress >= 1 { break }
-                try? await Task.sleep(nanoseconds: 16_666_667)
+        let apply = { [self] in
+            if service.isSignedIn, let snapshot = service.snapshot {
+                titleModel.signedIn = true
+                titleModel.weeklyPercent = snapshot.weeklyPercent
+                titleModel.creditCents = snapshot.creditAvailableCents
+            } else {
+                titleModel.signedIn = false
             }
-
-            guard !Task.isCancelled else { return }
-            self.displayedWeeklyPercent = targetPercent
-            self.displayedCreditCents = targetCents
-            button.title = UsageFormat.menuBarTitle(
-                weeklyPercent: targetPercent,
-                creditCents: targetCents
-            )
         }
+
+        if animated {
+            withAnimation(.snappy(duration: 0.28), apply)
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction, apply)
+        }
+        resizeStatusItemToTitle()
+    }
+
+    private func resizeStatusItemToTitle() {
+        guard let host = titleHost else {
+            statusItem.length = 88
+            return
+        }
+        host.invalidateIntrinsicContentSize()
+        host.layoutSubtreeIfNeeded()
+        let width = ceil(host.fittingSize.width) + 10
+        statusItem.length = max(72, width)
     }
 
     @objc private func togglePopover(_ sender: Any?) {
