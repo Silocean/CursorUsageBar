@@ -52,6 +52,7 @@ struct TokenUsageSummary: Equatable, Sendable {
     /// Ratio used by the composition bar. Matches `UsageFormat.tokens`, which
     /// rounds values below 0.05M to `0.0M` — otherwise a tiny non-included
     /// remainder still paints a visible orange tip while the label says 0.0M.
+    /// Callers must pass `(0, 0)` when `totalTokens == 0` so the bar stays empty.
     var compositionIncludedRatio: Double {
         guard totalTokens > 0 else { return 0 }
         if additionalTokens < 50_000 { return 1 }
