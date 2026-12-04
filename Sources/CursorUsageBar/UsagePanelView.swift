@@ -186,14 +186,18 @@ final class UsagePanelView: NSView {
             row.apply(value: "—", detail: "暂无数据", progress: nil, composition: nil)
             return
         }
+        // Zero usage → empty gray track (not full orange from includedRatio 0).
+        let composition: (included: Double, extra: Double) = summary.totalTokens <= 0
+            ? (0, 0)
+            : (
+                included: summary.compositionIncludedRatio,
+                extra: max(0, 1 - summary.compositionIncludedRatio)
+            )
         row.apply(
             value: UsageFormat.tokensAndCost(tokens: summary.totalTokens, cost: summary.contractedCost),
             detail: UsageFormat.tokenCompositionDetail(summary),
             progress: nil,
-            composition: (
-                included: summary.compositionIncludedRatio,
-                extra: max(0, 1 - summary.compositionIncludedRatio)
-            )
+            composition: composition
         )
     }
 
@@ -741,6 +745,7 @@ private final class MetricRowView: NSView {
             self.progress.isHidden = true
             self.composition.isHidden = false
             self.composition.includedRatio = parts.included
+            self.composition.extraRatio = parts.extra
             showBar = true
         } else if showsProgress, let fraction {
             self.composition.isHidden = true
@@ -867,6 +872,11 @@ private final class IncludedExtraBar: NSView {
     var includedRatio: Double = 0 {
         didSet { needsDisplay = true }
     }
+    /// Explicit extra share so (0, 0) can mean "no usage" (empty track),
+    /// instead of deriving extra as `1 - included` which paints full orange.
+    var extraRatio: Double = 0 {
+        didSet { needsDisplay = true }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -889,7 +899,7 @@ private final class IncludedExtraBar: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
 
         let included = min(max(includedRatio, 0), 1)
-        let extra = max(0, 1 - included)
+        let extra = min(max(extraRatio, 0), 1)
         guard included > 0 || extra > 0 else { return }
 
         if extra <= 0 {
@@ -898,7 +908,8 @@ private final class IncludedExtraBar: NSView {
             return
         }
 
-        let includedWidth = bounds.width * CGFloat(included)
+        let total = max(included + extra, .leastNonzeroMagnitude)
+        let includedWidth = bounds.width * CGFloat(included / total)
         if includedWidth > 0 {
             var fill = bounds
             fill.size.width = includedWidth
