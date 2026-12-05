@@ -461,6 +461,9 @@ final class UsagePanelView: NSView {
         rootStack.orientation = .vertical
         rootStack.alignment = .leading
         rootStack.spacing = 12
+        // The spacer only absorbs leftover height. Default spacing on both
+        // sides makes the fitted popover 12pt short, so the stack shifts up.
+        rootStack.setCustomSpacing(0, after: flexibleSpace)
         rootStack.distribution = .fill
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rootStack)
