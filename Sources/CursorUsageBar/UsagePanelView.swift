@@ -1,5 +1,15 @@
 import AppKit
 
+/// Shared panel colors. Orange/red stay reserved for quota warnings.
+private enum UsageChrome {
+    static let brand = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+    /// Token Included — blue, distinct from warning orange.
+    static let included = NSColor(calibratedRed: 0.20, green: 0.48, blue: 0.86, alpha: 1)
+    /// Token Extra — purple, so it doesn't collide with “即将耗尽” orange.
+    static let extra = NSColor(calibratedRed: 0.56, green: 0.27, blue: 0.78, alpha: 1)
+    static let quota = NSColor(calibratedRed: 0.20, green: 0.48, blue: 0.86, alpha: 1)
+}
+
 @MainActor
 final class UsagePanelView: NSView {
     var onRefresh: (() -> Void)?
@@ -220,13 +230,13 @@ final class UsagePanelView: NSView {
 
         brandIcon.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: nil)
         brandIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
-        brandIcon.contentTintColor = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+        brandIcon.contentTintColor = UsageChrome.brand
         brandIcon.translatesAutoresizingMaskIntoConstraints = false
         brandIcon.widthAnchor.constraint(equalToConstant: 28).isActive = true
         brandIcon.heightAnchor.constraint(equalToConstant: 28).isActive = true
 
         let iconWell = RoundedPanel()
-        iconWell.fillColor = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.14)
+        iconWell.fillColor = UsageChrome.brand.withAlphaComponent(0.14)
         iconWell.cornerRadius = 10
         iconWell.translatesAutoresizingMaskIntoConstraints = false
         iconWell.addSubview(brandIcon)
@@ -266,7 +276,7 @@ final class UsagePanelView: NSView {
         headerRow.translatesAutoresizingMaskIntoConstraints = false
         iconWell.setContentHuggingPriority(.required, for: .horizontal)
 
-        let accent = NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1)
+        let accent = UsageChrome.brand
         configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .semibold), color: accent)
         configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .labelColor)
         configureLabel(creditHint, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
@@ -313,7 +323,7 @@ final class UsagePanelView: NSView {
         trendCaption.lineBreakMode = .byWordWrapping
         pinWrappingWidth(trendCaption, width: 280)
         trendSparkline.translatesAutoresizingMaskIntoConstraints = false
-        trendSparkline.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        trendSparkline.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
         let tokenDivider1 = Hairline()
         let tokenDivider2 = Hairline()
@@ -834,15 +844,14 @@ private final class ProgressTrackView: NSView {
         var fill = bounds
         fill.size.width = max(bounds.height, bounds.width * CGFloat(clamped))
 
-        // Use blue for quota bars so they don't collide with Token
-        // Included (teal) / Extra (orange) composition colors.
+        // Orange/red = warning only. Normal fill matches Included blue.
         let color: NSColor
         if clamped >= 0.9 {
             color = .systemRed
         } else if clamped >= 0.7 {
             color = .systemOrange
         } else {
-            color = NSColor(calibratedRed: 0.20, green: 0.48, blue: 0.86, alpha: 1)
+            color = UsageChrome.quota
         }
         color.setFill()
         NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
@@ -939,7 +948,7 @@ private final class IncludedExtraBar: NSView {
         guard included > 0 || extra > 0 else { return }
 
         if extra <= 0 {
-            NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setFill()
+            UsageChrome.included.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
             return
         }
@@ -949,7 +958,7 @@ private final class IncludedExtraBar: NSView {
         if includedWidth > 0 {
             var fill = bounds
             fill.size.width = includedWidth
-            NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setFill()
+            UsageChrome.included.setFill()
             NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
         }
         let extraWidth = bounds.width - includedWidth
@@ -957,7 +966,7 @@ private final class IncludedExtraBar: NSView {
             var fill = bounds
             fill.origin.x = bounds.origin.x + includedWidth
             fill.size.width = extraWidth
-            NSColor.systemOrange.withAlphaComponent(0.85).setFill()
+            UsageChrome.extra.withAlphaComponent(0.9).setFill()
             NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
         }
     }
@@ -965,8 +974,11 @@ private final class IncludedExtraBar: NSView {
 
 @MainActor
 private final class SparklineView: NSView {
+    private var points: [TokenDayPoint] = []
     private var values: [Double] = []
     private var peakIndex: Int?
+    private var hoverIndex: Int?
+    private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -979,67 +991,166 @@ private final class SparklineView: NSView {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 40)
+        NSSize(width: NSView.noIntrinsicMetric, height: 48)
     }
 
     func apply(points: [TokenDayPoint]) {
+        self.points = points
         values = points.map { Double($0.tokens) }
         if let maxValue = values.max(), maxValue > 0 {
             peakIndex = values.firstIndex(of: maxValue)
         } else {
             peakIndex = nil
         }
+        hoverIndex = nil
+        toolTip = nil
         needsDisplay = true
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let options: NSTrackingArea.Options = [
+            .activeAlways,
+            .mouseMoved,
+            .mouseEnteredAndExited,
+            .inVisibleRect
+        ]
+        let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let location = convert(event.locationInWindow, from: nil)
+        let next = nearestIndex(at: location)
+        guard next != hoverIndex else { return }
+        hoverIndex = next
+        if let next, next < points.count {
+            let point = points[next]
+            toolTip = "\(UsageFormat.resetDate(point.dayStart)) · \(UsageFormat.tokens(point.tokens))"
+        } else {
+            toolTip = nil
+        }
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard hoverIndex != nil else { return }
+        hoverIndex = nil
+        toolTip = nil
+        needsDisplay = true
+    }
+
+    private func chartBounds() -> NSRect {
+        bounds.insetBy(dx: 2, dy: 10)
+    }
+
+    private func nearestIndex(at location: NSPoint) -> Int? {
+        let chart = chartBounds()
+        guard values.count >= 2, chart.width > 0 else { return nil }
+        let step = chart.width / CGFloat(values.count - 1)
+        let raw = Int(round((location.x - chart.minX) / step))
+        return min(max(raw, 0), values.count - 1)
+    }
+
+    private func point(at index: Int, in chart: NSRect, maxValue: Double) -> NSPoint {
+        let step = chart.width / CGFloat(values.count - 1)
+        let x = chart.minX + CGFloat(index) * step
+        let y = chart.minY + chart.height * CGFloat(values[index] / maxValue)
+        return NSPoint(x: x, y: y)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let bounds = self.bounds.insetBy(dx: 2, dy: 4)
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        let chart = chartBounds()
+        guard chart.width > 0, chart.height > 0 else { return }
 
         NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
         let baseline = NSBezierPath()
-        baseline.move(to: NSPoint(x: bounds.minX, y: bounds.minY))
-        baseline.line(to: NSPoint(x: bounds.maxX, y: bounds.minY))
+        baseline.move(to: NSPoint(x: chart.minX, y: chart.minY))
+        baseline.line(to: NSPoint(x: chart.maxX, y: chart.minY))
         baseline.lineWidth = 1
         baseline.stroke()
 
         guard values.count >= 2 else { return }
         let maxValue = max(values.max() ?? 1, 1)
-        let step = bounds.width / CGFloat(values.count - 1)
 
         let line = NSBezierPath()
         let fill = NSBezierPath()
-        for (index, value) in values.enumerated() {
-            let x = bounds.minX + CGFloat(index) * step
-            let y = bounds.minY + bounds.height * CGFloat(value / maxValue)
-            let point = NSPoint(x: x, y: y)
+        for index in values.indices {
+            let p = point(at: index, in: chart, maxValue: maxValue)
             if index == 0 {
-                line.move(to: point)
-                fill.move(to: NSPoint(x: x, y: bounds.minY))
-                fill.line(to: point)
+                line.move(to: p)
+                fill.move(to: NSPoint(x: p.x, y: chart.minY))
+                fill.line(to: p)
             } else {
-                line.line(to: point)
-                fill.line(to: point)
+                line.line(to: p)
+                fill.line(to: p)
             }
         }
-        fill.line(to: NSPoint(x: bounds.maxX, y: bounds.minY))
+        fill.line(to: NSPoint(x: chart.maxX, y: chart.minY))
         fill.close()
 
-        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.14).setFill()
+        UsageChrome.included.withAlphaComponent(0.14).setFill()
         fill.fill()
 
-        NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 1).setStroke()
+        UsageChrome.included.setStroke()
         line.lineWidth = 1.8
         line.lineJoinStyle = .round
         line.stroke()
 
-        if let peakIndex, peakIndex < values.count {
-            let x = bounds.minX + CGFloat(peakIndex) * step
-            let y = bounds.minY + bounds.height * CGFloat(values[peakIndex] / maxValue)
-            let dot = NSRect(x: x - 3, y: y - 3, width: 6, height: 6)
-            NSColor.systemOrange.setFill()
+        if let peakIndex, peakIndex < values.count, hoverIndex == nil {
+            let p = point(at: peakIndex, in: chart, maxValue: maxValue)
+            let dot = NSRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)
+            UsageChrome.extra.setFill()
             NSBezierPath(ovalIn: dot).fill()
         }
+
+        guard let hoverIndex, hoverIndex < points.count else { return }
+        let focus = point(at: hoverIndex, in: chart, maxValue: maxValue)
+
+        NSColor.separatorColor.withAlphaComponent(0.55).setStroke()
+        let guide = NSBezierPath()
+        guide.move(to: NSPoint(x: focus.x, y: chart.minY))
+        guide.line(to: NSPoint(x: focus.x, y: chart.maxY))
+        guide.lineWidth = 1
+        guide.stroke()
+
+        let outer = NSRect(x: focus.x - 4.5, y: focus.y - 4.5, width: 9, height: 9)
+        NSColor.controlBackgroundColor.setFill()
+        NSBezierPath(ovalIn: outer).fill()
+        UsageChrome.included.setFill()
+        NSBezierPath(ovalIn: NSRect(x: focus.x - 3, y: focus.y - 3, width: 6, height: 6)).fill()
+
+        let label = "\(UsageFormat.resetDate(points[hoverIndex].dayStart))  \(UsageFormat.tokens(points[hoverIndex].tokens))"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.labelColor
+        ]
+        let textSize = (label as NSString).size(withAttributes: attrs)
+        let padding = NSSize(width: 8, height: 4)
+        let boxSize = NSSize(width: textSize.width + padding.width * 2, height: textSize.height + padding.height * 2)
+        var boxOrigin = NSPoint(
+            x: focus.x - boxSize.width / 2,
+            y: min(bounds.maxY - boxSize.height - 1, focus.y + 8)
+        )
+        boxOrigin.x = min(max(boxOrigin.x, bounds.minX + 1), bounds.maxX - boxSize.width - 1)
+        if boxOrigin.y + boxSize.height > bounds.maxY - 1 {
+            boxOrigin.y = max(bounds.minY + 1, focus.y - boxSize.height - 8)
+        }
+        let box = NSRect(origin: boxOrigin, size: boxSize)
+        NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+        NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+        let border = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
+        border.lineWidth = 1
+        border.stroke()
+        (label as NSString).draw(
+            at: NSPoint(x: box.minX + padding.width, y: box.minY + padding.height - 1),
+            withAttributes: attrs
+        )
     }
 }
 
@@ -1097,9 +1208,9 @@ private final class PillLabel: NSView {
     private var fillColor: NSColor {
         switch style {
         case .plan:
-            return NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16)
+            return UsageChrome.brand.withAlphaComponent(0.16)
         case .status(.normal):
-            return NSColor(calibratedRed: 0.22, green: 0.62, blue: 0.58, alpha: 0.16)
+            return UsageChrome.brand.withAlphaComponent(0.16)
         case .status(.warning):
             return NSColor.systemOrange.withAlphaComponent(0.18)
         case .status(.critical):
