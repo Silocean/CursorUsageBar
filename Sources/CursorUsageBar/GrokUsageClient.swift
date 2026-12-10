@@ -367,7 +367,9 @@ actor GrokUsageClient {
             }
         }
 
-        let dailyPoints = pointsByDay.values.sorted { $0.dayStart < $1.dayStart }
+        // Keep only local display days. The API often returns a truncated UTC day
+        // just before queryStart (e.g. 12/3 = 0) when local midnight is 16:00Z.
+        let dailyPoints = range.alignedDailyPoints(from: pointsByDay)
         return TokenUsageSummary(
             period: period,
             totalTokens: totalTokens,
@@ -553,6 +555,32 @@ private struct TokenRange {
             let end = min(proposed, queryEndExclusive)
             result.append((cursor, end))
             cursor = end
+        }
+        return result
+    }
+
+    /// Drop partial UTC buckets outside the local window; fill missing days with zeros.
+    func alignedDailyPoints(
+        from pointsByDay: [Date: TokenDayPoint],
+        calendar: Calendar = .current
+    ) -> [TokenDayPoint] {
+        var result: [TokenDayPoint] = []
+        var cursor = displayStart
+        while cursor <= displayEnd {
+            if let existing = pointsByDay[cursor] {
+                result.append(existing)
+            } else {
+                result.append(
+                    TokenDayPoint(
+                        dayStart: cursor,
+                        tokens: 0,
+                        includedTokens: 0,
+                        contractedCost: 0
+                    )
+                )
+            }
+            guard let next = calendar.date(byAdding: .day, value: 1, to: cursor) else { break }
+            cursor = next
         }
         return result
     }
