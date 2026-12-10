@@ -146,7 +146,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         } else {
             statusItem.button?.toolTip = "Cursor Usage — 点击查看"
         }
-        panelView.apply(service: service)
+        // Crossfade only while the popover is open — opening/first paint stays instant.
+        panelView.apply(service: service, animated: popover.isShown)
         resizePopoverToFitContent()
         updateMenuBarTitle(animated: true)
     }
@@ -173,7 +174,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
 
         if animated {
-            withAnimation(.snappy(duration: 0.28), apply)
+            withAnimation(Crossfade.animation, apply)
         } else {
             var transaction = Transaction()
             transaction.disablesAnimations = true
