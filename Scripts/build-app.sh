@@ -18,7 +18,7 @@ echo "==> Compiling $APP_NAME..."
 # Prefer direct swiftc because some CLT installs have a broken SwiftPM PackageDescription.
 swiftc \
   -sdk "$SDK" \
-  -target arm64-apple-macos14.0 \
+  -target "$(uname -m)-apple-macos14.0" \
   -framework AppKit \
   -framework WebKit \
   -framework Security \
