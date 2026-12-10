@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Shared panel colors. Orange/red stay reserved for quota warnings.
 private enum UsageChrome {
@@ -25,7 +26,12 @@ final class UsagePanelView: NSView {
     private let planBadge = PillLabel(text: "—", style: .plan)
 
     private let creditCaption = NSTextField(labelWithString: "剩余额度")
-    private let creditValue = NSTextField(labelWithString: "$0.00")
+    private let creditValue = CrossfadeLabelHost(
+        text: "$0.00",
+        size: 30,
+        weight: .semibold,
+        alignment: .leading
+    )
     private let creditHint = NSTextField(labelWithString: "Additional usage credits")
     private let creditCard = RoundedPanel()
 
@@ -65,6 +71,8 @@ final class UsagePanelView: NSView {
     private let headerRow = NSStackView()
     private let actionsRow = NSStackView()
     private var showingSignedIn = false
+    /// First paint stays instant; later refreshes use numericText crossfade.
+    private var hasPresentedContent = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -100,7 +108,15 @@ final class UsagePanelView: NSView {
         return NSSize(width: 336, height: max(220, ceil(height)))
     }
 
-    func apply(service: UsageService) {
+    /// Apply usage state. Panel amounts use the same SwiftUI `numericText`
+    /// crossfade as the menu bar (FinBook `Crossfade`).
+    func apply(service: UsageService, animated: Bool = true) {
+        let animateNumbers = animated && hasPresentedContent
+        applyContent(service: service, animated: animateNumbers)
+        hasPresentedContent = true
+    }
+
+    private func applyContent(service: UsageService, animated: Bool) {
         if service.isSignedIn, let snapshot = service.snapshot {
             signedInStack.isHidden = false
             signedOutStack.isHidden = true
@@ -113,14 +129,17 @@ final class UsagePanelView: NSView {
             planBadge.setText(snapshot.account.planName.uppercased(), style: .plan)
             planBadge.isHidden = false
 
-            creditValue.stringValue = UsageFormat.dollars(cents: snapshot.creditAvailableCents)
-            creditValue.textColor = color(for: snapshot.creditAlert)
+            creditValue.set(
+                text: UsageFormat.dollars(cents: snapshot.creditAvailableCents),
+                color: color(for: snapshot.creditAlert),
+                animated: animated
+            )
             creditHint.stringValue = UsageFormat.creditBillingSummary(snapshot: snapshot)
             creditCard.isHidden = false
 
-            applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day)
-            applyTokenRow(tokenWeekRow, summary: snapshot.tokenBoard?.week)
-            applyTokenRow(tokenMonthRow, summary: snapshot.tokenBoard?.month)
+            applyTokenRow(tokenDayRow, summary: snapshot.tokenBoard?.day, animated: animated)
+            applyTokenRow(tokenWeekRow, summary: snapshot.tokenBoard?.week, animated: animated)
+            applyTokenRow(tokenMonthRow, summary: snapshot.tokenBoard?.month, animated: animated)
 
             let weekPoints = snapshot.tokenBoard?.week.dailyPoints ?? []
             trendCaption.stringValue = UsageFormat.weekTrendCaption(points: weekPoints)
@@ -131,14 +150,16 @@ final class UsagePanelView: NSView {
                 value: UsageFormat.percentValue(snapshot.weeklyPercent),
                 detail: UsageFormat.weeklyDetail(snapshot: snapshot),
                 progress: snapshot.weeklyPercent,
-                alert: snapshot.weeklyAlert
+                alert: snapshot.weeklyAlert,
+                animated: animated
             )
 
             monthlyRow.apply(
                 value: UsageFormat.dollars(cents: snapshot.monthlyUsedCents),
                 detail: UsageFormat.monthlyDetail(snapshot: snapshot),
                 progress: snapshot.monthlyLimitPercent,
-                alert: snapshot.monthlyAlert
+                alert: snapshot.monthlyAlert,
+                animated: animated
             )
 
             if let banner = UsageFormat.alertBanner(snapshot: snapshot) {
@@ -164,7 +185,7 @@ final class UsagePanelView: NSView {
             alertBanner.stringValue = ""
             statusBadge.isHidden = true
             planBadge.isHidden = true
-            creditValue.textColor = .labelColor
+            creditValue.set(text: "$0.00", color: .labelColor, animated: false)
             subtitleLabel.stringValue = "登录后显示周用量和 Credit 余额"
             footerLabel.stringValue = ""
             configureAuthButton(title: "登录账号", symbol: "person.crop.circle.badge.checkmark", action: #selector(signInClicked))
@@ -191,9 +212,9 @@ final class UsagePanelView: NSView {
         }
     }
 
-    private func applyTokenRow(_ row: MetricRowView, summary: TokenUsageSummary?) {
+    private func applyTokenRow(_ row: MetricRowView, summary: TokenUsageSummary?, animated: Bool) {
         guard let summary else {
-            row.apply(value: "—", detail: "暂无数据", progress: nil, composition: nil)
+            row.apply(value: "—", detail: "暂无数据", progress: nil, composition: nil, animated: animated)
             return
         }
         // Zero usage → empty gray track (not full orange from includedRatio 0).
@@ -207,7 +228,8 @@ final class UsagePanelView: NSView {
             value: UsageFormat.tokensAndCost(tokens: summary.totalTokens, cost: summary.contractedCost),
             detail: UsageFormat.tokenCompositionDetail(summary),
             progress: nil,
-            composition: composition
+            composition: composition,
+            animated: animated
         )
     }
 
@@ -265,14 +287,13 @@ final class UsagePanelView: NSView {
 
         let accent = UsageChrome.brand
         configureLabel(creditCaption, font: .systemFont(ofSize: 11, weight: .semibold), color: accent)
-        configureLabel(creditValue, font: .monospacedDigitSystemFont(ofSize: 30, weight: .semibold), color: .labelColor)
         configureLabel(creditHint, font: .systemFont(ofSize: 11), color: .secondaryLabelColor)
         creditCaption.alignment = .left
-        creditValue.alignment = .left
         creditHint.alignment = .left
         creditHint.maximumNumberOfLines = 3
         creditHint.lineBreakMode = .byWordWrapping
         creditValue.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        creditValue.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
         configureLabel(alertBanner, font: .systemFont(ofSize: 11, weight: .medium), color: .systemOrange)
         alertBanner.maximumNumberOfLines = 3
         alertBanner.lineBreakMode = .byWordWrapping
@@ -627,7 +648,12 @@ final class UsagePanelView: NSView {
 private final class MetricRowView: NSView {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private let valueLabel = NSTextField(labelWithString: "—")
+    private let valueLabel = CrossfadeLabelHost(
+        text: "—",
+        size: 13,
+        weight: .semibold,
+        alignment: .trailing
+    )
     private let detailLabel = NSTextField(labelWithString: "")
     private let progress = ProgressTrackView()
     private let composition = IncludedExtraBar()
@@ -658,13 +684,9 @@ private final class MetricRowView: NSView {
         titleLabel.alignment = .left
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        valueLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
-        valueLabel.textColor = .labelColor
-        valueLabel.isBordered = false
-        valueLabel.drawsBackground = false
-        valueLabel.alignment = .right
-        valueLabel.translatesAutoresizingMaskIntoConstraints = false
         valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        valueLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
 
         detailLabel.font = .systemFont(ofSize: 11)
         detailLabel.textColor = .tertiaryLabelColor
@@ -737,18 +759,20 @@ private final class MetricRowView: NSView {
         detail: String,
         progress fraction: Double?,
         composition parts: (included: Double, extra: Double)? = nil,
-        alert: UsageAlertLevel = .normal
+        alert: UsageAlertLevel = .normal,
+        animated: Bool = false
     ) {
-        valueLabel.stringValue = value
-        detailLabel.stringValue = detail
+        let valueColor: NSColor
         switch alert {
         case .normal:
-            valueLabel.textColor = .labelColor
+            valueColor = .labelColor
         case .warning:
-            valueLabel.textColor = .systemOrange
+            valueColor = .systemOrange
         case .critical:
-            valueLabel.textColor = .systemRed
+            valueColor = .systemRed
         }
+        valueLabel.set(text: value, color: valueColor, animated: animated)
+        detailLabel.stringValue = detail
 
         let showBar: Bool
         if showsComposition, let parts {
