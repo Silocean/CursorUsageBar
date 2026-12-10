@@ -1087,6 +1087,31 @@ private final class SparklineView: NSView {
         return NSPoint(x: x, y: y)
     }
 
+    /// Catmull-Rom → cubic Bézier. Path must already be at `samples[0]`.
+    private func appendSmoothSegments(to path: NSBezierPath, through samples: [NSPoint]) {
+        guard samples.count >= 2 else { return }
+        if samples.count == 2 {
+            path.line(to: samples[1])
+            return
+        }
+        let tension: CGFloat = 1.0 / 6.0
+        for index in 0..<(samples.count - 1) {
+            let p0 = samples[max(index - 1, 0)]
+            let p1 = samples[index]
+            let p2 = samples[index + 1]
+            let p3 = samples[min(index + 2, samples.count - 1)]
+            let cp1 = NSPoint(
+                x: p1.x + (p2.x - p0.x) * tension,
+                y: p1.y + (p2.y - p0.y) * tension
+            )
+            let cp2 = NSPoint(
+                x: p2.x - (p3.x - p1.x) * tension,
+                y: p2.y - (p3.y - p1.y) * tension
+            )
+            path.curve(to: p2, controlPoint1: cp1, controlPoint2: cp2)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let chart = chartBounds()
         guard chart.width > 0, chart.height > 0 else { return }
@@ -1100,21 +1125,17 @@ private final class SparklineView: NSView {
 
         guard values.count >= 2 else { return }
         let maxValue = max(values.max() ?? 1, 1)
+        let samples = values.indices.map { point(at: $0, in: chart, maxValue: maxValue) }
 
         let line = NSBezierPath()
+        line.move(to: samples[0])
+        appendSmoothSegments(to: line, through: samples)
+
         let fill = NSBezierPath()
-        for index in values.indices {
-            let p = point(at: index, in: chart, maxValue: maxValue)
-            if index == 0 {
-                line.move(to: p)
-                fill.move(to: NSPoint(x: p.x, y: chart.minY))
-                fill.line(to: p)
-            } else {
-                line.line(to: p)
-                fill.line(to: p)
-            }
-        }
-        fill.line(to: NSPoint(x: chart.maxX, y: chart.minY))
+        fill.move(to: NSPoint(x: samples[0].x, y: chart.minY))
+        fill.line(to: samples[0])
+        appendSmoothSegments(to: fill, through: samples)
+        fill.line(to: NSPoint(x: samples[samples.count - 1].x, y: chart.minY))
         fill.close()
 
         UsageChrome.included.withAlphaComponent(0.14).setFill()
@@ -1123,6 +1144,7 @@ private final class SparklineView: NSView {
         UsageChrome.included.setStroke()
         line.lineWidth = 1.8
         line.lineJoinStyle = .round
+        line.lineCapStyle = .round
         line.stroke()
 
         if let peakIndex, peakIndex < values.count, hoverIndex == nil {
