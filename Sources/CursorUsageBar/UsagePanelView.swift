@@ -9,6 +9,24 @@ private enum UsageChrome {
     /// Token Extra — purple, so it doesn't collide with “即将耗尽” orange.
     static let extra = NSColor(calibratedRed: 0.56, green: 0.27, blue: 0.78, alpha: 1)
     static let quota = NSColor(calibratedRed: 0.20, green: 0.48, blue: 0.86, alpha: 1)
+
+    /// Empty progress track. Keep a light gray wash — after macOS 27.3,
+    /// `separatorColor.withAlphaComponent` replaces the catalog ~10% alpha
+    /// and paints a near-black bar.
+    static let track = mutedFill(lightAlpha: 0.14, darkAlpha: 0.20)
+
+    /// In-card hairline between rows.
+    static let hairline = mutedFill(lightAlpha: 0.10, darkAlpha: 0.14)
+
+    /// Sparkline baseline / hover rule / tooltip edge.
+    static let chartRule = mutedFill(lightAlpha: 0.12, darkAlpha: 0.16)
+
+    private static func mutedFill(lightAlpha: CGFloat, darkAlpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            return NSColor(calibratedWhite: dark ? 1 : 0, alpha: dark ? darkAlpha : lightAlpha)
+        }
+    }
 }
 
 @MainActor
@@ -823,7 +841,7 @@ private final class ProgressTrackView: NSView {
         let radius = bounds.height / 2
 
         // Track must stay visible on light popover backgrounds.
-        NSColor.separatorColor.withAlphaComponent(0.9).setFill()
+        UsageChrome.track.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
 
         let clamped = min(max(progress, 0), 1)
@@ -928,7 +946,7 @@ private final class IncludedExtraBar: NSView {
         let bounds = self.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
         let radius = bounds.height / 2
-        NSColor.separatorColor.withAlphaComponent(0.9).setFill()
+        UsageChrome.track.setFill()
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
 
         let included = min(max(includedRatio, 0), 1)
@@ -1080,7 +1098,7 @@ private final class SparklineView: NSView {
         let chart = chartBounds()
         guard chart.width > 0, chart.height > 0 else { return }
 
-        NSColor.separatorColor.withAlphaComponent(0.35).setStroke()
+        UsageChrome.chartRule.setStroke()
         let baseline = NSBezierPath()
         baseline.move(to: NSPoint(x: chart.minX, y: chart.minY))
         baseline.line(to: NSPoint(x: chart.maxX, y: chart.minY))
@@ -1121,7 +1139,7 @@ private final class SparklineView: NSView {
         guard let hoverIndex, hoverIndex < points.count else { return }
         let focus = point(at: hoverIndex, in: chart, maxValue: maxValue)
 
-        NSColor.separatorColor.withAlphaComponent(0.55).setStroke()
+        UsageChrome.chartRule.setStroke()
         let guide = NSBezierPath()
         guide.move(to: NSPoint(x: focus.x, y: chart.minY))
         guide.line(to: NSPoint(x: focus.x, y: chart.maxY))
@@ -1153,7 +1171,7 @@ private final class SparklineView: NSView {
         let box = NSRect(origin: boxOrigin, size: boxSize)
         NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()
         NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
-        NSColor.separatorColor.withAlphaComponent(0.5).setStroke()
+        UsageChrome.chartRule.setStroke()
         let border = NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6)
         border.lineWidth = 1
         border.stroke()
@@ -1253,7 +1271,7 @@ private final class Hairline: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.withAlphaComponent(0.7).setFill()
+        UsageChrome.hairline.setFill()
         bounds.fill()
     }
 }
