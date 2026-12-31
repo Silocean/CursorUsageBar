@@ -18,6 +18,15 @@ final class DashboardWebSession: NSObject {
         super.init()
         WebFetchParser.selfCheck()
         CloudflareChallenge.selfCheck()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                (self?.hostWindow as? HiddenWindow)?.park()
+            }
+        }
     }
 
     func use(_ webView: WKWebView) {
@@ -28,7 +37,7 @@ final class DashboardWebSession: NSObject {
         webView.navigationDelegate = nil
         webView.translatesAutoresizingMaskIntoConstraints = true
         let window = HiddenWindow(
-            contentRect: NSRect(x: -16000, y: -16000, width: 900, height: 700),
+            contentRect: HiddenWindow.parkedRect,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -39,10 +48,10 @@ final class DashboardWebSession: NSObject {
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
+        window.isRestorable = false
         window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
         window.contentView = webView
-        window.setFrame(NSRect(x: -16000, y: -16000, width: 900, height: 700), display: false)
-        window.orderFrontRegardless()
+        window.park()
         hostWindow?.close()
         hostWindow = window
         self.webView = webView
@@ -247,11 +256,27 @@ final class DashboardWebSession: NSObject {
 }
 
 private final class HiddenWindow: NSWindow {
+    static let parkedRect = NSRect(x: -16000, y: -16000, width: 900, height: 700)
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        frameRect
+        Self.parkedRect
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(Self.parkedRect, display: flag)
+    }
+
+    override func setFrameOrigin(_ point: NSPoint) {
+        super.setFrameOrigin(Self.parkedRect.origin)
+    }
+
+    func park() {
+        super.setFrame(Self.parkedRect, display: false)
+        orderFrontRegardless()
+        super.setFrame(Self.parkedRect, display: false)
     }
 }
 
