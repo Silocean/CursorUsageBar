@@ -17,6 +17,7 @@ final class DashboardWebSession: NSObject {
     private override init() {
         super.init()
         WebFetchParser.selfCheck()
+        CloudflareChallenge.selfCheck()
     }
 
     func use(_ webView: WKWebView) {
@@ -32,23 +33,32 @@ final class DashboardWebSession: NSObject {
             backing: .buffered,
             defer: false
         )
-        window.alphaValue = 0
+        // Keep the page "visible" to WebKit/Cloudflare. alpha 0 plus AppKit
+        // clamping the frame on-screen is why later refreshes died on challenge.
+        window.alphaValue = 1
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
-        window.collectionBehavior = [.transient, .ignoresCycle]
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
         window.contentView = webView
+        window.setFrame(NSRect(x: -16000, y: -16000, width: 900, height: 700), display: false)
         window.orderFrontRegardless()
         hostWindow?.close()
         hostWindow = window
         self.webView = webView
     }
 
-    func reset() {
+    func reset() async {
         webView?.stopLoading()
         webView = nil
         hostWindow?.close()
         hostWindow = nil
+        await clearWebsiteData()
+    }
+
+    func exportCookies() async -> [PersistedCookie] {
+        guard let webView else { return [] }
+        return await Self.readCookies(from: webView)
     }
 
     func perform(
@@ -61,6 +71,24 @@ final class DashboardWebSession: NSObject {
         await acquire()
         defer { release() }
         let webView = try await ensurePage(cookies: cookies)
+        var result = try await runFetch(webView, url: url, method: method, body: body, csrf: csrf)
+        if result.challenged {
+            try await reloadDashboard(webView)
+            result = try await runFetch(webView, url: url, method: method, body: body, csrf: csrf)
+        }
+        if result.challenged {
+            throw UsageClientError.cloudflareBlocked
+        }
+        return (result.status, result.body)
+    }
+
+    private func runFetch(
+        _ webView: WKWebView,
+        url: URL,
+        method: String,
+        body: Data?,
+        csrf: String
+    ) async throws -> (status: Int, body: Data, challenged: Bool) {
         let raw: Any?
         do {
             raw = try await webView.callAsyncJavaScript(
@@ -77,27 +105,49 @@ final class DashboardWebSession: NSObject {
         } catch {
             throw UsageClientError.transport(error.localizedDescription)
         }
-        return try WebFetchParser.parse(raw)
+        let parsed = try WebFetchParser.parse(raw)
+        let header = ((raw as? [String: Any])?["challenge"] as? String ?? "").lowercased()
+        let challenged = header == "challenge"
+            || CloudflareChallenge.matches(status: parsed.0, body: parsed.1)
+        return (parsed.0, parsed.1, challenged)
     }
 
     private func ensurePage(cookies: [PersistedCookie]) async throws -> WKWebView {
+        let created = self.webView == nil
         let webView = self.webView ?? makeWebView()
         if Self.onDashboard(webView) { return webView }
-        await apply(cookies, to: webView)
-        if webView.url?.host?.lowercased().contains("grok.com") != true {
-            webView.load(URLRequest(url: URL(string: "https://grok.com/dashboard/usage")!))
+        if Self.isSignedOut(webView) { throw UsageClientError.notSignedIn }
+        // Re-applying login-time cookies would clobber fresher Cloudflare cookies
+        // already sitting in the live page store.
+        if created {
+            await apply(cookies, to: webView)
         }
-        let deadline = Date().addingTimeInterval(30)
+        if !Self.isChallenge(webView),
+           webView.url?.host?.lowercased().contains("grok.com") != true {
+            webView.load(URLRequest(url: Self.dashboardURL))
+        }
+        return try await waitUntilReady(webView)
+    }
+
+    private func reloadDashboard(_ webView: WKWebView) async throws {
+        webView.load(URLRequest(url: Self.dashboardURL))
+        _ = try await waitUntilReady(webView)
+    }
+
+    private func waitUntilReady(_ webView: WKWebView) async throws -> WKWebView {
+        let deadline = Date().addingTimeInterval(45)
         while Date() < deadline {
             if Self.onDashboard(webView) { return webView }
+            if Self.isSignedOut(webView) { throw UsageClientError.notSignedIn }
             try await Task.sleep(for: .milliseconds(400))
         }
-        throw UsageClientError.notSignedIn
+        if Self.isSignedOut(webView) { throw UsageClientError.notSignedIn }
+        throw UsageClientError.cloudflareBlocked
     }
 
     private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = .default()
         let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: config)
         retain(webView)
         return webView
@@ -106,33 +156,60 @@ final class DashboardWebSession: NSObject {
     private func apply(_ cookies: [PersistedCookie], to webView: WKWebView) async {
         let store = webView.configuration.websiteDataStore.httpCookieStore
         for cookie in cookies {
-            guard let http = Self.httpCookie(from: cookie) else { continue }
+            guard let http = cookie.makeHTTPCookie() else { continue }
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 store.setCookie(http) { cont.resume() }
             }
         }
     }
 
-    private static func onDashboard(_ webView: WKWebView) -> Bool {
-        let host = webView.url?.host?.lowercased() ?? ""
-        guard host.contains("grok.com") else { return false }
-        let title = (webView.title ?? "").lowercased()
-        if title.contains("just a moment") || title.contains("请稍候") || title.contains("attention required") {
-            return false
+    private func clearWebsiteData() async {
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            store.fetchDataRecords(ofTypes: types) { records in
+                let matched = records.filter { record in
+                    let name = record.displayName.lowercased()
+                    return name.contains("grok.com")
+                        || name.contains("x.ai")
+                        || name.contains("cursor.com")
+                        || name.contains("cursor.sh")
+                }
+                store.removeData(ofTypes: types, for: matched) {
+                    cont.resume()
+                }
+            }
         }
-        return true
     }
 
-    private static func httpCookie(from cookie: PersistedCookie) -> HTTPCookie? {
-        var props: [HTTPCookiePropertyKey: Any] = [
-            .name: cookie.name,
-            .value: cookie.value,
-            .domain: cookie.domain,
-            .path: cookie.path.isEmpty ? "/" : cookie.path
-        ]
-        if cookie.isSecure { props[.secure] = "TRUE" }
-        if let expires = cookie.expiresDate { props[.expires] = expires }
-        return HTTPCookie(properties: props)
+    private static let dashboardURL = URL(string: "https://grok.com/dashboard/usage")!
+
+    private static func onDashboard(_ webView: WKWebView) -> Bool {
+        guard !webView.isLoading else { return false }
+        let host = webView.url?.host?.lowercased() ?? ""
+        guard host.contains("grok.com") else { return false }
+        return !isChallenge(webView)
+    }
+
+    private static func isChallenge(_ webView: WKWebView) -> Bool {
+        let title = (webView.title ?? "").lowercased()
+        return title.contains("just a moment")
+            || title.contains("请稍候")
+            || title.contains("attention required")
+    }
+
+    private static func isSignedOut(_ webView: WKWebView) -> Bool {
+        let host = webView.url?.host?.lowercased() ?? ""
+        return host.contains("accounts.x.ai")
+    }
+
+    private static func readCookies(from webView: WKWebView) async -> [PersistedCookie] {
+        let cookies = await withCheckedContinuation { (cont: CheckedContinuation<[HTTPCookie], Never>) in
+            webView.configuration.websiteDataStore.httpCookieStore.getAllCookies {
+                cont.resume(returning: $0)
+            }
+        }
+        return cookies.map(PersistedCookie.init)
     }
 
     private func acquire() async {
@@ -165,13 +242,17 @@ final class DashboardWebSession: NSObject {
     }
     const res = await fetch(url, opts);
     const text = await res.text();
-    return { status: res.status, body: text };
+    return { status: res.status, body: text, challenge: res.headers.get("cf-mitigated") || "" };
     """
 }
 
 private final class HiddenWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 enum WebFetchParser {
@@ -241,12 +322,10 @@ actor GrokUsageClient {
         try SessionStore.saveCookies(cookies)
     }
 
-    func clearSession() {
+    func clearSession() async {
         cookies = []
         SessionStore.clear()
-        Task { @MainActor in
-            DashboardWebSession.shared.reset()
-        }
+        await DashboardWebSession.shared.reset()
     }
 
     func fetchSnapshot() async throws -> UsageSnapshot {
@@ -267,8 +346,9 @@ actor GrokUsageClient {
         let prepaid = try await prepaidTask
         let tokenBoard = try await tokenTask
 
-        // Auth succeeded — persist before interpreting usage availability so a
-        // temporary "unavailable" response cannot wipe the next launch session.
+        // Auth succeeded — persist live cookies (including refreshed Cloudflare
+        // cookies) before interpreting usage availability.
+        await syncCookiesFromWebView()
         try persistCurrentSession()
 
         guard usage.availability == "available" else {
@@ -424,6 +504,9 @@ actor GrokUsageClient {
             csrf: cookies.first(where: { $0.name == "cursor-csrf-token" })?.value ?? "",
             cookies: cookies
         )
+        if CloudflareChallenge.matches(status: status, body: data) {
+            throw UsageClientError.cloudflareBlocked
+        }
         if status == 401 || status == 403 {
             throw UsageClientError.notSignedIn
         }
@@ -474,6 +557,13 @@ actor GrokUsageClient {
 
     static func relevantCookies(_ cookies: [PersistedCookie]) -> [PersistedCookie] {
         usableCookies(cookies)
+    }
+
+    private func syncCookiesFromWebView() async {
+        let live = Self.usableCookies(await DashboardWebSession.shared.exportCookies())
+        if Self.hasGrokSessionCookies(live) {
+            cookies = live
+        }
     }
 }
 

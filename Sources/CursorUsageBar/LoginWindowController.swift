@@ -42,7 +42,7 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
 
     private func present() {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = .default()
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
@@ -152,16 +152,7 @@ final class LoginWindowController: NSObject, WKNavigationDelegate, NSWindowDeleg
                 cont.resume(returning: $0)
             }
         }
-        return cookies.map {
-            PersistedCookie(
-                name: $0.name,
-                value: $0.value,
-                domain: $0.domain,
-                path: $0.path,
-                isSecure: $0.isSecure,
-                expiresDate: $0.expiresDate
-            )
-        }
+        return cookies.map(PersistedCookie.init)
     }
 
     private func complete(with result: Result<Void, Error>) {

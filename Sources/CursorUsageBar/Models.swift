@@ -200,10 +200,92 @@ struct PersistedCookie: Codable, Equatable, Sendable {
     var path: String
     var isSecure: Bool
     var expiresDate: Date?
+    var isHTTPOnly: Bool
+    var sameSite: String?
+
+    init(
+        name: String,
+        value: String,
+        domain: String,
+        path: String,
+        isSecure: Bool,
+        expiresDate: Date?,
+        isHTTPOnly: Bool = false,
+        sameSite: String? = nil
+    ) {
+        self.name = name
+        self.value = value
+        self.domain = domain
+        self.path = path
+        self.isSecure = isSecure
+        self.expiresDate = expiresDate
+        self.isHTTPOnly = isHTTPOnly
+        self.sameSite = sameSite
+    }
+
+    init(_ cookie: HTTPCookie) {
+        self.init(
+            name: cookie.name,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path,
+            isSecure: cookie.isSecure,
+            expiresDate: cookie.expiresDate,
+            isHTTPOnly: cookie.isHTTPOnly,
+            sameSite: cookie.sameSitePolicy?.rawValue
+        )
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        value = try container.decode(String.self, forKey: .value)
+        domain = try container.decode(String.self, forKey: .domain)
+        path = try container.decode(String.self, forKey: .path)
+        isSecure = try container.decode(Bool.self, forKey: .isSecure)
+        expiresDate = try container.decodeIfPresent(Date.self, forKey: .expiresDate)
+        isHTTPOnly = try container.decodeIfPresent(Bool.self, forKey: .isHTTPOnly) ?? false
+        sameSite = try container.decodeIfPresent(String.self, forKey: .sameSite)
+    }
+
+    func makeHTTPCookie() -> HTTPCookie? {
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: name,
+            .value: value,
+            .domain: domain,
+            .path: path.isEmpty ? "/" : path
+        ]
+        if isSecure { props[.secure] = "TRUE" }
+        if isHTTPOnly { props[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+        if let expiresDate { props[.expires] = expiresDate }
+        if let sameSite, !sameSite.isEmpty { props[.sameSitePolicy] = sameSite }
+        return HTTPCookie(properties: props)
+    }
+}
+
+enum CloudflareChallenge {
+    static func matches(status: Int, body: Data) -> Bool {
+        guard status == 403 || status == 503 else { return false }
+        let text = String(data: body, encoding: .utf8)?.lowercased() ?? ""
+        return text.contains("cf-mitigated")
+            || text.contains("challenge-platform")
+            || text.contains("cdn-cgi/challenge")
+            || text.contains("_cf_chl")
+            || text.contains("just a moment")
+            || text.contains("attention required")
+    }
+
+    static func selfCheck() {
+        let html = Data("<html>Just a moment... challenge-platform</html>".utf8)
+        precondition(matches(status: 403, body: html))
+        precondition(!matches(status: 403, body: Data("{\"error\":\"unauthorized\"}".utf8)))
+        precondition(!matches(status: 200, body: html))
+    }
 }
 
 enum UsageClientError: LocalizedError, Equatable {
     case notSignedIn
+    case cloudflareBlocked
     case usageUnavailable
     case httpStatus(Int)
     case invalidResponse
@@ -213,6 +295,8 @@ enum UsageClientError: LocalizedError, Equatable {
         switch self {
         case .notSignedIn:
             return "尚未登录，请先登录 Grok / Cursor 账号"
+        case .cloudflareBlocked:
+            return "Cloudflare 拦截了用量请求，稍后会自动重试"
         case .usageUnavailable:
             return "用量暂不可用，请稍后重试"
         case .httpStatus(let code):
